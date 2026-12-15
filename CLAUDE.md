@@ -1,0 +1,130 @@
+# EPUB Player — Especificação técnica e instruções para Claude Code
+
+## 1. Objetivo
+Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB sem DRM em narração por síntese de voz. Priorizar um MVP funcional em desktop e iPhone, sem backend, contas, cobrança ou APIs pagas. O usuário seleciona um arquivo local, ouve o livro e retoma a leitura posteriormente. Preparar o projeto para publicação no GitHub e Vercel.
+
+## 2. Regras de trabalho do agente
+- Inspecione o diretório e as ferramentas instaladas antes de iniciar; não sobrescreva trabalho existente.
+- Trabalhe em etapas pequenas, executando testes e registrando resultados. Não pare para pedir aprovação em ações locais simples e reversíveis.
+- Peça aprovação antes de operações destrutivas, publicação remota, inclusão de serviços pagos, mudança relevante de arquitetura ou segurança.
+- Não invente resultados de testes. Diferencie testes automatizados, testes manuais efetivamente realizados e testes pendentes.
+- Mantenha `docs/PROGRESS.md` atualizado com decisões, arquivos alterados, comandos, testes, limitações e próximos passos.
+- Ao concluir cada etapa, apresente resumo, comandos para reproduzir e critérios de aceite atingidos. Não avance para deploy público sem autorização.
+
+## 3. Stack e arquitetura
+- Vite + React + TypeScript (modo strict); CSS simples e responsivo.
+- EPUB.js para abrir EPUB e percorrer o spine na ordem correta. Caso a API de extração se mostre inadequada, documente e proponha alternativa antes de trocar a abordagem.
+- Web Speech API (`speechSynthesis`, `SpeechSynthesisUtterance`) para narração. Não usar chaves, serviços externos de TTS ou endpoints não oficiais.
+- IndexedDB (por exemplo, com `idb`) para livros e progresso; localStorage apenas para preferências leves.
+- Vitest para lógica pura; testes de interface quando úteis. npm e Git.
+- Hospedagem estática na Vercel. Sem servidor, autenticação ou sincronização em nuvem no MVP.
+- Validar versões compatíveis das dependências no ambiente; manter lockfile versionado.
+
+Fluxo: arquivo local → validação → metadados e spine → texto sanitizado → segmentos → fila de síntese → controles e persistência.
+
+## 4. MVP — requisitos funcionais
+| ID | Requisito | Aceite |
+|---|---|---|
+| R01 | Importar EPUB por seletor de arquivos | Arquivo válido abre; inválido recebe erro compreensível |
+| R02 | Identificar título, autor e capa quando presentes | Metadados ausentes têm fallback |
+| R03 | Extrair capítulos na ordem do spine | Texto sem tags, scripts ou menus de navegação indevidos; capítulos vazios ignorados |
+| R04 | Play, pause, retomar e parar | Nenhuma fila duplicada; retomada preserva posição lógica |
+| R05 | Avançar e retroceder | Pular um segmento ou parágrafo; navegar entre capítulos |
+| R06 | Velocidade | Oferecer 0,75x, 1x, 1,25x, 1,5x, 1,75x e 2x; aplicar ao próximo trecho ou reiniciar trecho atual de forma previsível |
+| R07 | Volume | 0–100%, convertido para 0–1 na API; indicar limitações do dispositivo |
+| R08 | Selecionar voz | Listar vozes do navegador, priorizar idioma do livro e português brasileiro; fallback explícito |
+| R09 | Progresso e busca de posição | Barra por caracteres/segmentos, não por duração fictícia; seleção de capítulo e posição |
+| R10 | Persistir e retomar | Reabrir livro após recarregar página e voltar ao último segmento salvo |
+| R11 | Biblioteca local | Listar, abrir e remover livros; confirmar remoção; não duplicar importações idênticas |
+| R12 | Interface responsiva | Controles utilizáveis com toque e teclado; labels acessíveis; estados de erro e carregamento |
+
+### Fora do MVP
+Geração de MP3, download de áudio, sincronização entre dispositivos, contas, TTS neural pago, remoção de DRM, leitura garantida em segundo plano/tela bloqueada, instalação PWA, marcações avançadas e compartilhamento de livros. Não implementar antes do aceite do núcleo.
+
+## 5. Motor de narração — ponto crítico
+- Criar uma abstração `SpeechEngine` para desacoplar a interface da implementação Web Speech.
+- Dividir texto em segmentos curtos, preferencialmente por frases com `Intl.Segmenter` quando disponível; fallback por pontuação e tamanho. Evitar segmentos enormes e preservar parágrafos, acentos e ordem.
+- Falar um segmento por vez. Ao receber `onend`, avançar para o próximo; ao concluir capítulo, avançar para o seguinte. Ao concluir livro, parar.
+- Manter cursor estável `(chapterIndex, segmentIndex)`; salvar ao avançar, pausar e mudar posição.
+- Estados: idle, loading, ready, playing, paused, ended, error. Tratar callbacks tardios usando identificador de geração; invalidar eventos antigos ao cancelar ou trocar de livro/voz/posição.
+- Usar `cancel()` e reiniciar segmento quando necessário; `pause()`/`resume()` podem variar por navegador. Não prometer retomada na palavra exata. Nunca reiniciar automaticamente após erro sem limite.
+- Carregar vozes com `getVoices()` e evento `voiceschanged`; tratar lista inicialmente vazia. Iniciar reprodução por gesto explícito do usuário.
+- Exibir erro recuperável se síntese indisponível ou interrompida. Não simular reprodução se não houver áudio.
+- Não implementar botões “±15s” como se fossem exatos: a API não fornece timeline de áudio confiável. Usar “trecho anterior/próximo”.
+- Testar cedo no Safari do iPhone e Chrome/Edge desktop. Em iOS, reprodução em background, tela bloqueada, volume e velocidade dependem do sistema e da voz. Não contornar restrições com hacks frágeis.
+
+## 6. Modelo local de dados
+```ts
+type BookRecord = {
+  id: string; // hash SHA-256 do arquivo, quando disponível
+  title: string;
+  author?: string;
+  language?: string;
+  epub: Blob;
+  cover?: Blob;
+  importedAt: number;
+};
+type ReadingPosition = {
+  bookId: string;
+  chapterIndex: number;
+  segmentIndex: number;
+  updatedAt: number;
+};
+type Preferences = {
+  rate: number;
+  volume: number;
+  voiceURI?: string;
+};
+```
+Definir versão do esquema IndexedDB e tratamento de quota/erros. Derivar capítulos/segmentos de forma determinística ao reabrir o arquivo. Caso o algoritmo de segmentação mude, versionar a posição ou fornecer fallback seguro. Não afirmar que os arquivos estarão disponíveis em outro navegador/dispositivo. Limpar dados do navegador pode apagar biblioteca e progresso.
+
+## 7. Interface
+Tela única, sem estética elaborada: botão importar, biblioteca local, título/autor/capa, seletor de capítulo, trecho atual, progresso, anterior/play-pause/próximo, velocidade, volume e voz. Layout mobile-first. Exibir indicação de que a narração é sintetizada, mensagens de erro e aviso sobre tela bloqueada no iOS. Acessibilidade: foco visível, controles rotulados, teclado, contraste e botões com área de toque adequada.
+
+## 8. Segurança, privacidade e direitos autorais
+- EPUB é conteúdo não confiável: não executar scripts, não inserir HTML bruto com `dangerouslySetInnerHTML`, não renderizar iframes de conteúdo ativo; extrair somente texto com parser inerte e excluir elementos script/style e conteúdo irrelevante.
+- Não carregar recursos externos referenciados no EPUB. Validar extensão, estrutura ZIP/EPUB e impor limites documentados de tamanho/expansão para reduzir risco de ZIP bombs. Revogar object URLs após uso.
+- Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
+- Não quebrar DRM. Arquivos protegidos ou incompatíveis recebem erro claro. Não incluir livros do usuário no GitHub nem distribuir material protegido sem autorização.
+- Testar com EPUB de domínio público/licença compatível ou fixture sintética criada para o projeto.
+- Sugerir licença MIT para código próprio, sujeita à aprovação do responsável; verificar licenças de dependências. Não publicar segredos ou arquivos pessoais.
+
+## 9. Estrutura sugerida
+```text
+src/
+  components/        # player, biblioteca, importação
+  hooks/             # estado React e integração
+  lib/epub/          # parser e normalização
+  lib/speech/        # interface e engine Web Speech
+  lib/storage/       # IndexedDB
+  lib/text/          # segmentação e progresso
+  types/
+  App.tsx
+  main.tsx
+  styles.css
+docs/PROGRESS.md
+CLAUDE.md
+README.md
+.gitignore
+```
+A estrutura pode ser ajustada se necessário; evitar abstrações desnecessárias.
+
+## 10. Etapas de implementação
+1. **Spike técnico:** scaffold, EPUB fixture sintética, extração de dois capítulos, reprodução de alguns segmentos com Web Speech. Executar build. Solicitar ao usuário teste manual no desktop/iPhone assim que acessível. Se não houver áudio, diagnosticar antes de expandir.
+2. **Núcleo:** importação real, metadados, normalização, segmentação, player e máquina de estados. Testar navegação e eventos atrasados.
+3. **Persistência:** IndexedDB, biblioteca, deduplicação, recuperação de cursor, preferências e remoção.
+4. **Interface e validação:** responsividade, acessibilidade, falhas de arquivo, vozes ausentes, reload, fim de capítulo/livro e troca rápida de controles.
+5. **Publicação:** README com instalação, uso, limitações, privacidade, contribuição e licença aprovada; .gitignore, lockfile, verificação de segredos, build limpo. Preparar instruções GitHub/Vercel; aguardar aprovação para publicar.
+
+## 11. Testes mínimos / definição de pronto
+- `npm run dev`, `npm run build`, `npm run lint`, `npm run test` (configurar scripts reais, não placeholders).
+- Unitários: segmentação, ordem, progresso, cursor nas bordas, identificação de livro, transições e callbacks obsoletos com motor simulado.
+- Manual: importar EPUB válido e corrompido; ouvir vários segmentos; pausar/retomar; mudar velocidade/volume/voz; trocar capítulo; recarregar e recuperar posição; apagar livro; finalizar livro; testar em tela pequena.
+- Verificar Safari iPhone e Chrome/Edge Windows em dispositivos reais quando disponíveis. Registrar versão e resultado; teste simulado não comprova áudio real.
+- Nenhum erro não tratado no console durante fluxo normal; build e testes passam; sem API paga; documentação reproduzível.
+
+## 12. GitHub e Vercel
+Repositório inicialmente local, nome provisório `epub-voice-player`. Commits pequenos e descritivos. README em português, com possibilidade de versão em inglês após MVP. Não criar repositório remoto ou deploy sem autorização. Vercel: projeto Vite, comando `npm run build`, diretório `dist`; confirmar configurações e condições vigentes do plano no momento do deploy. Não requer variáveis de ambiente para o MVP. Não usar recursos que gerem custo sem aprovação.
+
+## 13. Primeira tarefa para Claude
+Leia este arquivo integralmente. Inspecione o ambiente e informe versões Node/npm/Git e estado do diretório. Inicialize o projeto apenas se estiver vazio, instale dependências mínimas e execute a etapa 1. Crie `docs/PROGRESS.md`, uma fixture EPUB sintética e um teste de extração/segmentação. Implemente uma tela mínima que permita importar EPUB e ouvir segmentos, com play e stop. Execute os comandos de validação disponíveis e informe os resultados reais, limitações e instruções para testar no navegador. Não faça deploy e não implemente a biblioteca antes de validarmos o áudio.

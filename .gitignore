@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-ssr
+*.local
+coverage
+.vercel
+.env
+.env.*
+!.env.example
+# Livros do usuário nunca devem ir para o repositório
+*.epub
+!fixtures/livro-sintetico.epub
+!fixtures/corrompido.epub
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo
