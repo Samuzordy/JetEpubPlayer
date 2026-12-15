@@ -32,7 +32,7 @@ export class Narrator {
   };
   private settings: NarratorSettings = { rate: 1, volume: 1 };
 
-  private readonly engine: SpeechEngine;
+  private engine: SpeechEngine;
 
   constructor(engine: SpeechEngine) {
     this.engine = engine;
@@ -61,6 +61,13 @@ export class Narrator {
       audioConfirmed: false,
       error: undefined,
     });
+  }
+
+  /** Troca o motor de síntese. Interrompe a fala atual; o cursor é preservado. */
+  setEngine(engine: SpeechEngine) {
+    if (engine === this.engine) return;
+    this.stop();
+    this.engine = engine;
   }
 
   /** Atualiza voz/idioma/velocidade/volume; vale a partir do próximo trecho falado. */
@@ -144,6 +151,15 @@ export class Narrator {
         this.set({ status: 'error', error: `Falha na síntese de voz (${error}). Toque em play para tentar novamente.` });
       },
     });
+
+    // Prepara o próximo trecho enquanto o atual é falado (motores que geram áudio, como o Kokoro).
+    const next = this.peekNext();
+    if (next !== undefined) this.engine.prefetch?.(next, this.settings);
+  }
+
+  private peekNext(): string | undefined {
+    const { chapterIndex, segmentIndex } = this.snapshot;
+    return this.chapters[chapterIndex]?.[segmentIndex + 1] ?? this.chapters[chapterIndex + 1]?.[0];
   }
 
   private advance() {

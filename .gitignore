@@ -15,3 +15,7 @@ coverage
 Thumbs.db
 *.log
 *.tsbuildinfo
+
+# Artefatos locais de teste (amostras de áudio etc.)
+.local/
+*.wav

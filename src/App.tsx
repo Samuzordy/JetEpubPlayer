@@ -1,14 +1,18 @@
 import { useEffect, useState, useSyncExternalStore, type ChangeEvent } from 'react';
+import { KokoroPanel } from './components/KokoroPanel';
 import type { ParsedBook } from './lib/epub/parseEpub';
 import { EpubError } from './lib/epub/errors';
+import { KOKORO_PT_VOICES } from './lib/kokoro/config';
+import { createKokoroEngine } from './lib/kokoro/createKokoroEngine';
 import { Narrator, type NarratorSnapshot } from './lib/speech/Narrator';
 import { pickVoice, type Voice } from './lib/speech/SpeechEngine';
 import { WebSpeechEngine } from './lib/speech/WebSpeechEngine';
 import { segmentParagraphs } from './lib/text/segment';
 
 type LoadedBook = ParsedBook & { segments: string[][] };
+type EngineKind = 'kokoro' | 'webspeech';
 
-const NO_AUDIO_TIMEOUT_MS = 6000;
+const NO_AUDIO_TIMEOUT_MS: Record<EngineKind, number> = { webspeech: 6000, kokoro: 60000 };
 
 const STATUS_LABEL: Record<NarratorSnapshot['status'], string> = {
   idle: 'Nenhum livro carregado',
@@ -19,29 +23,34 @@ const STATUS_LABEL: Record<NarratorSnapshot['status'], string> = {
 };
 
 export default function App() {
-  const [engine] = useState(() => new WebSpeechEngine());
-  const [narrator] = useState(() => new Narrator(engine));
+  const [webSpeech] = useState(() => new WebSpeechEngine());
+  const [kokoro] = useState(() => createKokoroEngine());
+  const [engineKind, setEngineKind] = useState<EngineKind>(() => (kokoro.isAvailable() ? 'kokoro' : 'webspeech'));
+  const [narrator] = useState(() => new Narrator(engineKind === 'kokoro' ? kokoro : webSpeech));
   const snap = useSyncExternalStore(narrator.subscribe, narrator.getSnapshot);
+  const kokoroState = useSyncExternalStore(kokoro.subscribe, kokoro.getState);
 
   const [book, setBook] = useState<LoadedBook | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [voices, setVoices] = useState<Voice[]>(() => engine.getVoices());
-  const [voiceId, setVoiceId] = useState(''); // '' = automática
+  const [voices, setVoices] = useState<Voice[]>(() => webSpeech.getVoices());
+  const [voiceId, setVoiceId] = useState(''); // Web Speech: '' = automática
+  const [kokoroVoice, setKokoroVoice] = useState<string>(KOKORO_PT_VOICES[0].id);
   const [timedOutSnap, setTimedOutSnap] = useState<NarratorSnapshot | null>(null);
 
-  const speechAvailable = engine.isAvailable();
+  const isKokoro = engineKind === 'kokoro';
+  const engineAvailable = isKokoro ? kokoro.isAvailable() : webSpeech.isAvailable();
   const activeVoice = pickVoice(voices, voiceId || undefined, book?.language);
 
-  useEffect(() => engine.onVoicesChanged(() => setVoices(engine.getVoices())), [engine]);
+  useEffect(() => webSpeech.onVoicesChanged(() => setVoices(webSpeech.getVoices())), [webSpeech]);
   useEffect(() => () => narrator.stop(), [narrator]);
 
-  // Se o navegador não confirmar o início do áudio em alguns segundos, avisar (não simulamos reprodução).
+  // Sem confirmação de áudio dentro do prazo → aviso (nada de reprodução simulada).
   useEffect(() => {
     if (snap.status !== 'playing' || snap.audioConfirmed) return;
-    const timer = setTimeout(() => setTimedOutSnap(snap), NO_AUDIO_TIMEOUT_MS);
+    const timer = setTimeout(() => setTimedOutSnap(snap), NO_AUDIO_TIMEOUT_MS[engineKind]);
     return () => clearTimeout(timer);
-  }, [snap]);
+  }, [snap, engineKind]);
   const noAudioWarning = timedOutSnap === snap;
 
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
@@ -69,16 +78,24 @@ export default function App() {
     }
   }
 
+  function selectEngine(kind: EngineKind) {
+    setEngineKind(kind);
+    narrator.setEngine(kind === 'kokoro' ? kokoro : webSpeech);
+  }
+
   function handlePlay() {
-    // Síncrono dentro do clique: exigência do iOS para liberar a síntese.
-    narrator.configure({ voiceId: activeVoice?.id, lang: activeVoice?.lang ?? book?.language });
+    // Síncrono dentro do clique: exigência do iOS para liberar a síntese/áudio.
+    if (isKokoro) {
+      narrator.configure({ voiceId: kokoroVoice, lang: 'pt-BR' });
+    } else {
+      narrator.configure({ voiceId: activeVoice?.id, lang: activeVoice?.lang ?? book?.language });
+    }
     narrator.play();
   }
 
-  function handleVoiceChange(e: ChangeEvent<HTMLSelectElement>) {
-    setVoiceId(e.target.value);
-    // Aplica no próximo play: para o trecho atual de forma previsível.
-    narrator.stop();
+  function changeVoice(update: () => void) {
+    update();
+    narrator.stop(); // a nova voz vale a partir do próximo Play
   }
 
   const chapter = book?.chapters[snap.chapterIndex];
@@ -91,16 +108,10 @@ export default function App() {
       <header>
         <h1>EPUB Player</h1>
         <p className="note">
-          Narração sintetizada pela voz do seu navegador/sistema. O livro não é enviado a nenhum servidor deste app;
-          algumas vozes podem usar serviços online do fornecedor do navegador ou do sistema.
+          Narração sintetizada. Com o Kokoro, a voz é gerada no seu navegador; com a voz do navegador, algumas vozes podem
+          usar serviços online do fornecedor do navegador ou do sistema. O livro não é enviado a nenhum servidor deste app.
         </p>
       </header>
-
-      {!speechAvailable && (
-        <p className="error" role="alert">
-          Este navegador não oferece síntese de voz (Web Speech API). Tente Chrome, Edge ou Safari atualizados.
-        </p>
-      )}
 
       <section aria-labelledby="import-title">
         <h2 id="import-title">Importar livro</h2>
@@ -110,6 +121,58 @@ export default function App() {
         </label>
         {loading && <p role="status">Abrindo livro…</p>}
         {loadError && <p className="error" role="alert">{loadError}</p>}
+      </section>
+
+      <section aria-labelledby="engine-title">
+        <h2 id="engine-title">Motor de voz</h2>
+        <fieldset className="engine-choice">
+          <legend className="sr-only">Motor de voz</legend>
+          <label>
+            <input type="radio" name="engine" checked={isKokoro} onChange={() => selectEngine('kokoro')} disabled={!kokoro.isAvailable()} />
+            Kokoro (neural, local)
+          </label>
+          <label>
+            <input type="radio" name="engine" checked={!isKokoro} onChange={() => selectEngine('webspeech')} />
+            Voz do navegador (Web Speech)
+          </label>
+        </fieldset>
+
+        {isKokoro ? (
+          <KokoroPanel
+            state={kokoroState}
+            voiceId={kokoroVoice}
+            onVoiceChange={(id) => changeVoice(() => setKokoroVoice(id))}
+            onPresetChange={(id) => {
+              narrator.stop();
+              kokoro.setPreset(id);
+            }}
+            onLoad={() => {
+              kokoro.reset();
+              void kokoro.load().catch(() => {});
+            }}
+            onFallback={() => selectEngine('webspeech')}
+            bookLanguage={book?.language}
+            disabled={playing}
+          />
+        ) : (
+          <div className="engine-panel">
+            {!webSpeech.isAvailable() && (
+              <p className="error" role="alert">Este navegador não oferece síntese de voz (Web Speech API).</p>
+            )}
+            <label className="field">
+              Voz do navegador ({voices.length} disponível(is))
+              <select value={voiceId} onChange={(e) => changeVoice(() => setVoiceId(e.target.value))}>
+                <option value="">Automática{activeVoice ? ` — ${activeVoice.name} (${activeVoice.lang})` : ''}</option>
+                {voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} ({v.lang}){v.localService ? '' : ' · online'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {voices.length === 0 && <p className="note">Nenhuma voz listada ainda. O navegador usará a voz padrão, se houver.</p>}
+          </div>
+        )}
       </section>
 
       {book && (
@@ -128,7 +191,7 @@ export default function App() {
           <blockquote className="current" aria-live="polite">{currentText}</blockquote>
 
           <div className="controls">
-            <button type="button" onClick={handlePlay} disabled={playing || !speechAvailable}>
+            <button type="button" onClick={handlePlay} disabled={playing || !engineAvailable || kokoroBusy(isKokoro, kokoroState.status)}>
               ▶ Play
             </button>
             <button type="button" onClick={() => narrator.stop()} disabled={!playing}>
@@ -138,30 +201,22 @@ export default function App() {
 
           <p role="status" className="status">
             Estado: {STATUS_LABEL[snap.status]}
-            {playing && (snap.audioConfirmed ? ' (áudio confirmado pelo navegador)' : ' (aguardando início do áudio…)')}
+            {playing &&
+              (snap.audioConfirmed
+                ? ' (áudio em reprodução)'
+                : isKokoro
+                  ? kokoroState.status === 'loading'
+                    ? ' (carregando o modelo…)'
+                    : ' (gerando áudio…)'
+                  : ' (aguardando início do áudio…)')}
           </p>
           {noAudioWarning && (
             <p className="error" role="alert">
-              O navegador ainda não iniciou o áudio. Verifique o volume, o modo silencioso do aparelho e a voz
-              selecionada; depois pare e tente novamente.
+              O áudio ainda não começou. Verifique o volume e o modo silencioso do aparelho; depois pare e tente novamente.
+              {isKokoro && ' Se persistir, use a voz do navegador.'}
             </p>
           )}
           {snap.status === 'error' && snap.error && <p className="error" role="alert">{snap.error}</p>}
-
-          <label className="voice">
-            Voz ({voices.length} disponível(is))
-            <select value={voiceId} onChange={handleVoiceChange}>
-              <option value="">Automática{activeVoice ? ` — ${activeVoice.name} (${activeVoice.lang})` : ''}</option>
-              {voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} ({v.lang}){v.localService ? '' : ' · online'}
-                </option>
-              ))}
-            </select>
-          </label>
-          {voices.length === 0 && (
-            <p className="note">Nenhuma voz listada ainda. O navegador usará a voz padrão, se houver.</p>
-          )}
         </section>
       )}
 
@@ -171,4 +226,9 @@ export default function App() {
       </footer>
     </main>
   );
+}
+
+/** Enquanto o modelo carrega por um clique em "Carregar", o Play aguarda (o Play também carrega sob demanda). */
+function kokoroBusy(isKokoro: boolean, status: string) {
+  return isKokoro && status === 'loading';
 }

@@ -28,6 +28,8 @@ export interface SpeechEngine {
   onVoicesChanged(callback: () => void): () => void;
   /** Fala um único trecho. Deve ser chamado (a 1ª vez) dentro de um gesto do usuário. */
   speak(text: string, options: SpeakOptions, handlers: SpeakHandlers): void;
+  /** Opcional: prepara antecipadamente um trecho que provavelmente será falado a seguir. */
+  prefetch?(text: string, options: SpeakOptions): void;
   /** Interrompe a fala atual e descarta qualquer fila do navegador. */
   cancel(): void;
 }

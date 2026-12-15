@@ -128,6 +128,39 @@ describe('Narrator', () => {
   });
 });
 
+describe('Narrator: prefetch e troca de motor', () => {
+  class PrefetchEngine extends FakeEngine {
+    prefetched: string[] = [];
+    prefetch(text: string) { this.prefetched.push(text); }
+  }
+
+  it('pede ao motor que prepare o próximo trecho, inclusive no próximo capítulo', () => {
+    const engine = new PrefetchEngine();
+    const n = new Narrator(engine);
+    n.load(BOOK);
+    n.play();
+    expect(engine.prefetched).toEqual(['a2']);
+    engine.finish();
+    expect(engine.prefetched).toEqual(['a2', 'b1']);
+    engine.finish();
+    expect(engine.prefetched).toEqual(['a2', 'b1']); // último trecho: nada a preparar
+  });
+
+  it('setEngine para o motor antigo, preserva o cursor e usa o novo no play', () => {
+    const { engine: oldEngine, n } = setup();
+    n.play();
+    oldEngine.finish();
+    const stale = oldEngine.last;
+    const newEngine = new FakeEngine();
+    n.setEngine(newEngine);
+    stale.handlers.onEnd?.();
+    expect(n.getSnapshot()).toMatchObject({ status: 'ready', segmentIndex: 1 });
+    n.play();
+    expect(newEngine.last.text).toBe('a2');
+    expect(oldEngine.spoken).toHaveLength(2);
+  });
+});
+
 describe('pickVoice', () => {
   const v = (id: string, lang: string, isDefault = false): Voice => ({ id, name: id, lang, isDefault, localService: true });
   const voices = [v('en', 'en-US', true), v('pt-pt', 'pt-PT'), v('pt-br', 'pt-BR'), v('es', 'es_ES')];

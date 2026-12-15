@@ -3,6 +3,20 @@
 ## 1. Objetivo
 Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB sem DRM em narração por síntese de voz. Priorizar um MVP funcional em desktop e iPhone, sem backend, contas, cobrança ou APIs pagas. O usuário seleciona um arquivo local, ouve o livro e retoma a leitura posteriormente. Preparar o projeto para publicação no GitHub e Vercel.
 
+## 1.1 Decisões aprovadas (2026-12-15)
+| ID | Decisão |
+|---|---|
+| D01 | Kokoro-82M TTS é o motor principal de narração. |
+| D02 | Web Speech API é mantida como fallback. |
+| D03 | Português brasileiro é o idioma prioritário. |
+| D04 | Vozes disponíveis: pf_dora, pm_alex e pm_santa. |
+| D05 | Velocidade máxima de reprodução: 2x. |
+| D06 | Processamento preferencialmente local, sem backend ou APIs pagas. |
+| D07 | Projeto público no GitHub, open source. |
+| D08 | Compatível com hospedagem estática na Vercel. |
+
+**Pendente de decisão do responsável:** licença do projeto. A fonemização pt-BR depende do espeak-ng (GPL-3.0); ver `docs/PROGRESS.md`, Etapa 1.1.
+
 ## 2. Regras de trabalho do agente
 - Inspecione o diretório e as ferramentas instaladas antes de iniciar; não sobrescreva trabalho existente.
 - Trabalhe em etapas pequenas, executando testes e registrando resultados. Não pare para pedir aprovação em ações locais simples e reversíveis.
@@ -14,13 +28,17 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
 ## 3. Stack e arquitetura
 - Vite + React + TypeScript (modo strict); CSS simples e responsivo.
 - EPUB.js para abrir EPUB e percorrer o spine na ordem correta. Caso a API de extração se mostre inadequada, documente e proponha alternativa antes de trocar a abordagem.
-- Web Speech API (`speechSynthesis`, `SpeechSynthesisUtterance`) para narração. Não usar chaves, serviços externos de TTS ou endpoints não oficiais.
+- Narração (D01/D02) atrás da abstração `SpeechEngine`:
+  - **Kokoro-82M** (principal): ONNX Runtime Web (WASM multithread ou WebGPU) em Web Worker; modelo ONNX `onnx-community/Kokoro-82M-v1.0-ONNX` (Apache-2.0) baixado sob demanda do Hugging Face, em revisão fixa, e guardado na Cache Storage; fonemização pt-BR com espeak-ng (WASM) reproduzindo o pipeline oficial (misaki `EspeakG2P('pt-br')`). Não usar `kokoro-js`/`phonemizer` do npm: só fonemizam inglês.
+  - **Web Speech API** (fallback): `speechSynthesis`/`SpeechSynthesisUtterance`.
+  - Não usar chaves, serviços externos de TTS, endpoints não oficiais nem backend. O texto do livro nunca sai do navegador.
+- Isolamento de origem (COOP/COEP) em dev, preview e `vercel.json`, necessário para WASM multithread.
 - IndexedDB (por exemplo, com `idb`) para livros e progresso; localStorage apenas para preferências leves.
 - Vitest para lógica pura; testes de interface quando úteis. npm e Git.
 - Hospedagem estática na Vercel. Sem servidor, autenticação ou sincronização em nuvem no MVP.
 - Validar versões compatíveis das dependências no ambiente; manter lockfile versionado.
 
-Fluxo: arquivo local → validação → metadados e spine → texto sanitizado → segmentos → fila de síntese → controles e persistência.
+Fluxo: arquivo local → validação → metadados e spine → texto sanitizado → segmentos → fila de síntese (Kokoro: fonemas → tokens → ONNX → PCM → Web Audio, com pré-geração do próximo trecho; ou Web Speech) → controles e persistência.
 
 ## 4. MVP — requisitos funcionais
 | ID | Requisito | Aceite |
@@ -30,9 +48,9 @@ Fluxo: arquivo local → validação → metadados e spine → texto sanitizado 
 | R03 | Extrair capítulos na ordem do spine | Texto sem tags, scripts ou menus de navegação indevidos; capítulos vazios ignorados |
 | R04 | Play, pause, retomar e parar | Nenhuma fila duplicada; retomada preserva posição lógica |
 | R05 | Avançar e retroceder | Pular um segmento ou parágrafo; navegar entre capítulos |
-| R06 | Velocidade | Oferecer 0,75x, 1x, 1,25x, 1,5x, 1,75x e 2x; aplicar ao próximo trecho ou reiniciar trecho atual de forma previsível |
+| R06 | Velocidade | Oferecer 0,75x, 1x, 1,25x, 1,5x, 1,75x e 2x (máximo 2x, D05); aplicar ao próximo trecho ou reiniciar trecho atual de forma previsível. No Kokoro, a velocidade é um parâmetro de geração (trechos pré-gerados precisam ser regenerados) |
 | R07 | Volume | 0–100%, convertido para 0–1 na API; indicar limitações do dispositivo |
-| R08 | Selecionar voz | Listar vozes do navegador, priorizar idioma do livro e português brasileiro; fallback explícito |
+| R08 | Selecionar voz | Kokoro: pf_dora, pm_alex, pm_santa (D04). Web Speech: listar vozes do navegador, priorizar idioma do livro e português brasileiro. Seleção de motor e fallback explícitos |
 | R09 | Progresso e busca de posição | Barra por caracteres/segmentos, não por duração fictícia; seleção de capítulo e posição |
 | R10 | Persistir e retomar | Reabrir livro após recarregar página e voltar ao último segmento salvo |
 | R11 | Biblioteca local | Listar, abrir e remover livros; confirmar remoção; não duplicar importações idênticas |
@@ -52,6 +70,14 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 - Exibir erro recuperável se síntese indisponível ou interrompida. Não simular reprodução se não houver áudio.
 - Não implementar botões “±15s” como se fossem exatos: a API não fornece timeline de áudio confiável. Usar “trecho anterior/próximo”.
 - Testar cedo no Safari do iPhone e Chrome/Edge desktop. Em iOS, reprodução em background, tela bloqueada, volume e velocidade dependem do sistema e da voz. Não contornar restrições com hacks frágeis.
+
+### 5.1 Kokoro (Etapa 1.1)
+- Código em `src/lib/kokoro/`. A geração roda num Web Worker (fonemização + inferência), o áudio toca via Web Audio e o `KokoroEngine` implementa `SpeechEngine` com `prefetch` do próximo trecho.
+- O modelo é carregado sob demanda (botão ou primeiro Play), com progresso por etapa; o Play desbloqueia o `AudioContext` de forma síncrona (iOS).
+- Presets: `wasm-q8` (padrão, ~88 MB) e `webgpu-fp32` (~310 MB). WebGPU e multithread exigem contexto seguro (HTTPS ou localhost) e isolamento de origem.
+- A fonemização precisa seguir o misaki `EspeakG2P` v1.0: espeak-ng `pt-br` com tonicidade, pontuação preservada, E2M para pares ligados, remoção de `^`/`-` e flags de idioma. Qualquer mudança deve manter `phonemize.test.ts` verde.
+- Limite de contexto: 510 fonemas por trecho. Os segmentos de até 200 caracteres ficam bem abaixo disso.
+- Falhas de carregamento ou geração viram erro visível, com botão "Usar voz do navegador" (fallback). Nunca simular áudio.
 
 ## 6. Modelo local de dados
 ```ts
@@ -84,7 +110,7 @@ Tela única, sem estética elaborada: botão importar, biblioteca local, título
 ## 8. Segurança, privacidade e direitos autorais
 - EPUB é conteúdo não confiável: não executar scripts, não inserir HTML bruto com `dangerouslySetInnerHTML`, não renderizar iframes de conteúdo ativo; extrair somente texto com parser inerte e excluir elementos script/style e conteúdo irrelevante.
 - Não carregar recursos externos referenciados no EPUB. Validar extensão, estrutura ZIP/EPUB e impor limites documentados de tamanho/expansão para reduzir risco de ZIP bombs. Revogar object URLs após uso.
-- Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
+- Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. Downloads permitidos: modelo e vozes Kokoro do Hugging Face (revisão fixa, sem enviar dados do livro); qualquer outra origem externa requer aprovação. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
 - Não quebrar DRM. Arquivos protegidos ou incompatíveis recebem erro claro. Não incluir livros do usuário no GitHub nem distribuir material protegido sem autorização.
 - Testar com EPUB de domínio público/licença compatível ou fixture sintética criada para o projeto.
 - Sugerir licença MIT para código próprio, sujeita à aprovação do responsável; verificar licenças de dependências. Não publicar segredos ou arquivos pessoais.
