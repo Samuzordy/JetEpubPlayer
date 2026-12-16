@@ -1,13 +1,16 @@
-// SpeechEngine baseado no Kokoro-82M: gera o áudio no Web Worker e toca via Web Audio.
-// Mantém um pequeno cache de trechos gerados para que o próximo trecho (prefetch) toque sem espera.
-import type { SpeakHandlers, SpeakOptions, SpeechEngine, Voice } from '../speech/SpeechEngine';
-import {
-  DEFAULT_PRESET_ID,
-  KOKORO_MAX_SPEED,
-  KOKORO_MIN_SPEED,
-  KOKORO_PT_VOICES,
-  presetById,
-} from './config';
+// SpeechEngine baseado no Kokoro-82M: gera o áudio no Web Worker e toca num elemento <audio> (WAV em memória).
+//
+// Buffer adaptativo: o Narrator informa os próximos trechos; o motor gera apenas o suficiente para manter
+// ~15–60 s de reprodução à frente (mais quando o dispositivo está perto do limite), respeitando um teto de
+// memória. Nunca gera o livro inteiro. Pedidos fora da janela (mudança de posição/voz) são cancelados no worker.
+//
+// Velocidade: trechos novos são gerados já na velocidade escolhida (o parâmetro `speed` do modelo, que também
+// reduz o custo de geração em velocidades altas); o áudio já gerado é ajustado no player (playbackRate com o
+// tom preservado), então mudar a velocidade nunca exige gerar de novo. Volume atua só no player.
+import { wavBlob } from '../audio/wav';
+import type { EngineCapabilities, SpeakHandlers, SpeakOptions, SpeechEngine, Voice } from '../speech/SpeechEngine';
+import { DEFAULT_SEC_PER_CHAR } from '../text/timeline';
+import { DEFAULT_PRESET_ID, KOKORO_MAX_SPEED, KOKORO_MIN_SPEED, KOKORO_PT_VOICES, presetById } from './config';
 import type { FromWorker, GenerateResult, LoadInfo, LoadStage, ToWorker } from './protocol';
 
 export type WorkerLike = {
@@ -17,25 +20,59 @@ export type WorkerLike = {
   terminate(): void;
 };
 
+export type PlayRequest = {
+  wav: Blob;
+  /** playbackRate do elemento (velocidade desejada ÷ velocidade em que o trecho foi gerado). */
+  rate: number;
+  volume: number;
+  /** Segundos do arquivo onde começar. */
+  startAt: number;
+  onEnded: () => void;
+  onError: (error: string) => void;
+  onInterrupt: () => void;
+};
+
 export interface AudioOutput {
   /** Chamado de forma síncrona no gesto do usuário (desbloqueio de áudio no iOS). */
   unlock(): void;
-  play(samples: Float32Array, sampleRate: number, volume: number, onEnded: () => void): void;
+  play(request: PlayRequest): void;
+  pause(): void;
+  resume(): void;
   stop(): void;
+  setRate(rate: number): void;
+  setVolume(volume: number): void;
+  /** Segundos do arquivo atual. */
+  currentTime(): number;
+  seek(seconds: number): void;
+  volumeControllable(): boolean;
 }
 
 export type SegmentMetrics = {
   chars: number;
   phonemes: number;
   audioSec: number;
+  /** Velocidade com que o trecho foi gerado (parâmetro do modelo). */
+  speed: number;
   phonemizeMs: number;
   inferenceMs: number;
-  /** (fonemização + inferência) / duração do áudio. < 1 significa mais rápido que tempo real. */
+  /** (fonemização + inferência) / duração do áudio gerado. < 1 significa mais rápido que tempo real. */
   rtf: number;
   /** Do pedido de fala até o início da reprodução (≈0 quando o trecho foi pré-gerado). */
   latencyMs: number;
   prefetched: boolean;
   dropped: string[];
+};
+
+export type BufferInfo = {
+  /** Trechos prontos à frente do atual e segundos de reprodução (na velocidade atual) que eles cobrem. */
+  readyAhead: number;
+  readySeconds: number;
+  /** Trechos ainda em geração/fila. */
+  pending: number;
+  /** Alvo atual de segundos à frente (adaptativo). */
+  targetSeconds: number;
+  /** Áudio total em memória (segundos de WAV 16 bits). */
+  cachedSeconds: number;
 };
 
 export type KokoroState = {
@@ -45,31 +82,80 @@ export type KokoroState = {
   error?: string;
   loadInfo?: LoadInfo;
   metrics: SegmentMetrics[];
+  /**
+   * Fração do tempo de reprodução que a geração consome na velocidade atual (últimos trechos).
+   * > 1: o dispositivo não acompanha (haverá pausas); perto de 1: no limite.
+   */
+  load?: number;
+  buffer?: BufferInfo;
 };
 
-type Pending = {
+type Clip = {
+  wav: Blob;
+  /** Duração do arquivo gerado, em segundos. */
+  seconds: number;
+  /** Velocidade de geração. Duração "a 1x" = seconds × speed. */
+  speed: number;
+  result: Omit<GenerateResult, 'audio'>;
+};
+
+type Entry = {
   id: number;
   key: string;
-  promise: Promise<GenerateResult>;
-  resolve: (r: GenerateResult) => void;
+  text: string;
+  speed: number;
+  promise: Promise<Clip>;
+  resolve: (c: Clip) => void;
   reject: (e: Error) => void;
   done: boolean;
-  requestedAt: number;
+  clip?: Clip;
 };
 
-const CACHE_LIMIT = 6;
+// Política do buffer (segundos de reprodução na velocidade atual).
+const AHEAD_BASE_SEC = 15;
+const AHEAD_MAX_SEC = 60;
+const MIN_AHEAD_SEGMENTS = 2;
+const MAX_AHEAD_SEGMENTS = 12;
+// Teto de memória: 300 s de WAV mono 16 bits a 24 kHz ≈ 14 MB.
+const CACHE_MAX_SECONDS = 300;
+const CACHE_MAX_ENTRIES = 40;
 const METRICS_LIMIT = 30;
+const LOAD_WINDOW = 5;
+
+export const KOKORO_CAPABILITIES: EngineCapabilities = {
+  exactPause: true,
+  liveRate: true,
+  liveVolume: true,
+  seekWithinSegment: true,
+};
 
 export const clampSpeed = (rate: number) => Math.min(KOKORO_MAX_SPEED, Math.max(KOKORO_MIN_SPEED, rate || 1));
 
+/** Carga de geração na velocidade `rate`: tempo gerando ÷ tempo tocando, nos últimos trechos. */
+export function generationLoad(metrics: SegmentMetrics[], rate: number): number | undefined {
+  const recent = metrics.slice(-LOAD_WINDOW).filter((m) => m.audioSec > 0);
+  if (!recent.length) return undefined;
+  const genMs = recent.reduce((a, m) => a + m.phonemizeMs + m.inferenceMs, 0);
+  const playMs = recent.reduce((a, m) => a + ((m.audioSec * m.speed) / clampSpeed(rate)) * 1000, 0);
+  return playMs > 0 ? genMs / playMs : undefined;
+}
+
 export class KokoroEngine implements SpeechEngine {
+  readonly capabilities = KOKORO_CAPABILITIES;
   private worker: WorkerLike | null = null;
   private nextId = 1;
   private loadPromise: Promise<void> | null = null;
   private loadRequest: { id: number; resolve: () => void; reject: (e: Error) => void } | null = null;
-  private requests = new Map<number, Pending>();
-  private cache = new Map<string, Pending>(); // ordem de inserção = LRU simples
+  private requests = new Map<number, Entry>();
+  private cache = new Map<string, Entry>(); // ordem de inserção = LRU simples
+  private protectedKeys = new Set<string>();
+  private currentKey: string | null = null;
   private speakToken = 0;
+  private active: { clip: Clip; token: number } | null = null;
+  private rate = 1;
+  private volume = 1;
+  private learnedChars = 0;
+  private learnedSeconds = 0;
   private listeners = new Set<() => void>();
   private state: KokoroState = { presetId: DEFAULT_PRESET_ID, status: 'idle', metrics: [] };
   private readonly createWorker: () => WorkerLike;
@@ -95,7 +181,7 @@ export class KokoroEngine implements SpeechEngine {
 
   // ---- SpeechEngine ----
   isAvailable(): boolean {
-    return typeof Worker !== 'undefined' && typeof WebAssembly === 'object' && typeof AudioContext !== 'undefined';
+    return typeof Worker !== 'undefined' && typeof WebAssembly === 'object' && typeof Audio !== 'undefined';
   }
 
   getVoices(): Voice[] {
@@ -106,15 +192,19 @@ export class KokoroEngine implements SpeechEngine {
     return () => {};
   }
 
+  volumeControllable(): boolean {
+    return this.audio.volumeControllable();
+  }
+
   /** Troca o preset (dispositivo/precisão). Reinicia o worker se um modelo diferente já estiver carregado. */
   setPreset(presetId: string) {
     const id = presetById(presetId).id;
     if (id === this.state.presetId) return;
     this.reset();
-    this.set({ presetId: id, status: 'idle', progress: undefined, error: undefined, loadInfo: undefined });
+    this.set({ presetId: id, status: 'idle', progress: undefined, error: undefined, loadInfo: undefined, load: undefined });
   }
 
-  /** Carrega o modelo sob demanda (idempotente). */
+  /** Carrega o modelo sob demanda (idempotente: nunca baixa nem inicializa duas vezes). */
   load(): Promise<void> {
     if (this.loadPromise) return this.loadPromise;
     const worker = this.ensureWorker();
@@ -128,22 +218,42 @@ export class KokoroEngine implements SpeechEngine {
     return this.loadPromise;
   }
 
-  speak(text: string, options: SpeakOptions, handlers: SpeakHandlers): void {
+  speak(text: string, options: SpeakOptions, handlers: SpeakHandlers, startAt = 0): void {
     this.audio.unlock();
     this.audio.stop();
     const token = ++this.speakToken;
+    this.active = null;
+    this.rate = clampSpeed(options.rate);
+    this.volume = options.volume;
     const startedAt = this.now();
-    const voice = this.resolveVoice(options.voiceId);
-    const speed = clampSpeed(options.rate);
-    const entry = this.request(text, voice, speed);
+    const entry = this.request(text, this.resolveVoice(options.voiceId), this.rate);
+    this.currentKey = entry.key;
+    this.protectedKeys.add(entry.key);
     const prefetched = entry.done;
     entry.promise.then(
-      (result) => {
+      (clip) => {
         if (token !== this.speakToken) return;
-        this.recordMetrics(text, result, this.now() - startedAt, prefetched);
-        handlers.onStart?.();
-        this.audio.play(result.audio, result.sampleRate, options.volume, () => {
-          if (token === this.speakToken) handlers.onEnd?.();
+        this.recordMetrics(text, clip, this.now() - startedAt, prefetched);
+        this.active = { clip, token };
+        handlers.onStart?.({ duration: clip.seconds * clip.speed });
+        if (token !== this.speakToken) return;
+        const isCurrent = () => token === this.speakToken;
+        this.audio.play({
+          wav: clip.wav,
+          rate: this.rate / clip.speed,
+          volume: this.volume,
+          startAt: Math.min(Math.max(0, startAt / clip.speed), Math.max(0, clip.seconds - 0.05)),
+          onEnded: () => {
+            if (!isCurrent()) return;
+            this.active = null;
+            handlers.onEnd?.();
+          },
+          onError: (error) => {
+            if (isCurrent()) handlers.onError?.(error);
+          },
+          onInterrupt: () => {
+            if (isCurrent()) handlers.onInterrupt?.();
+          },
         });
       },
       (err: Error) => {
@@ -153,29 +263,88 @@ export class KokoroEngine implements SpeechEngine {
     );
   }
 
-  prefetch(text: string, options: SpeakOptions): void {
-    this.request(text, this.resolveVoice(options.voiceId), clampSpeed(options.rate)).promise.catch(() => {});
+  /**
+   * Mantém pré-gerados os próximos trechos até cobrir o alvo de segundos à frente (adaptativo pela velocidade
+   * e pela carga medida do dispositivo). Gerações pendentes fora da nova janela são canceladas.
+   */
+  prefetch(upcoming: string[], options: SpeakOptions): void {
+    const voice = this.resolveVoice(options.voiceId);
+    const rate = clampSpeed(options.rate);
+    const target = this.aheadTarget(rate);
+    const keep = new Set<string>();
+    if (this.currentKey) keep.add(this.currentKey);
+    let seconds = 0;
+    for (let i = 0; i < upcoming.length && i < MAX_AHEAD_SEGMENTS; i++) {
+      if (i >= MIN_AHEAD_SEGMENTS && seconds >= target) break;
+      const text = upcoming[i]!;
+      const entry = this.request(text, voice, rate);
+      keep.add(entry.key);
+      seconds += entry.clip ? (entry.clip.seconds * entry.clip.speed) / rate : (text.length * this.secPerChar()) / rate;
+    }
+    for (const pending of [...this.requests.values()]) {
+      if (!pending.done && !keep.has(pending.key)) this.cancelPending(pending);
+    }
+    this.protectedKeys = keep;
+    this.trimCache();
+    this.updateBufferInfo(upcoming, voice, rate, target);
   }
 
   cancel(): void {
     this.speakToken += 1;
+    this.active = null;
+    this.currentKey = null;
     this.audio.stop();
     // Descarta gerações ainda na fila do worker; as concluídas ficam no cache.
-    for (const pending of this.requests.values()) {
-      if (pending.done) continue;
-      this.worker?.postMessage({ type: 'cancel', id: pending.id });
-      this.cache.delete(pending.key);
-      this.requests.delete(pending.id);
-      pending.reject(new Error('canceled'));
+    for (const pending of [...this.requests.values()]) {
+      if (!pending.done) this.cancelPending(pending);
     }
+  }
+
+  pause(): boolean {
+    if (!this.active) return false;
+    this.audio.pause();
+    return true;
+  }
+
+  resume(): void {
+    if (this.active) this.audio.resume();
+  }
+
+  setRate(rate: number): void {
+    this.rate = clampSpeed(rate);
+    if (this.active) this.audio.setRate(this.rate / this.active.clip.speed);
+    this.set({ load: generationLoad(this.state.metrics, this.rate) });
+  }
+
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.audio.setVolume(volume);
+  }
+
+  getPosition(): number | undefined {
+    return this.active ? this.audio.currentTime() * this.active.clip.speed : undefined;
+  }
+
+  seekTo(seconds: number): boolean {
+    if (!this.active) return false;
+    const { clip } = this.active;
+    this.audio.seek(Math.min(Math.max(0, seconds / clip.speed), Math.max(0, clip.seconds - 0.05)));
+    return true;
+  }
+
+  /** Libera todo o áudio pré-gerado (troca de livro). O modelo continua carregado. */
+  releaseBuffer(): void {
+    this.cancel();
+    this.cache.clear();
+    this.protectedKeys.clear();
+    this.set({ buffer: undefined });
   }
 
   /** Encerra o worker e libera memória (troca de preset ou erro irrecuperável). */
   reset() {
-    this.cancel();
+    this.releaseBuffer();
     this.worker?.terminate();
     this.worker = null;
-    this.cache.clear();
     this.requests.clear();
     if (this.loadRequest) this.loadRequest.reject(new Error('canceled'));
     this.loadRequest = null;
@@ -187,8 +356,20 @@ export class KokoroEngine implements SpeechEngine {
     return KOKORO_PT_VOICES.some((v) => v.id === voiceId) ? voiceId! : KOKORO_PT_VOICES[0].id;
   }
 
-  private request(text: string, voice: string, speed: number): Pending {
-    const key = `${voice}|${speed}|${text}`;
+  private secPerChar(): number {
+    return this.learnedChars >= 150 ? this.learnedSeconds / this.learnedChars : DEFAULT_SEC_PER_CHAR;
+  }
+
+  /** Segundos de reprodução a manter prontos: mais folga quando a geração está perto do limite. */
+  private aheadTarget(rate: number): number {
+    const load = generationLoad(this.state.metrics, rate);
+    if (load === undefined) return AHEAD_BASE_SEC * 1.5;
+    return Math.min(AHEAD_MAX_SEC, AHEAD_BASE_SEC / Math.max(0.25, 1 - Math.min(load, 0.75)));
+  }
+
+  /** Áudio de um trecho: do cache (qualquer velocidade serve) ou um novo pedido ao worker. */
+  private request(text: string, voice: string, speed: number): Entry {
+    const key = `${voice}|${text}`;
     const hit = this.cache.get(key);
     if (hit) {
       this.cache.delete(key);
@@ -196,35 +377,62 @@ export class KokoroEngine implements SpeechEngine {
       return hit;
     }
     const id = this.nextId++;
-    let resolve!: (r: GenerateResult) => void;
+    let resolve!: (c: Clip) => void;
     let reject!: (e: Error) => void;
-    const promise = new Promise<GenerateResult>((res, rej) => {
+    const promise = new Promise<Clip>((res, rej) => {
       resolve = res;
       reject = rej;
     });
-    const pending: Pending = { id, key, promise, resolve, reject, done: false, requestedAt: this.now() };
     promise.catch(() => {});
-    this.requests.set(id, pending);
-    this.cache.set(key, pending);
-    this.trimCache();
+    const entry: Entry = { id, key, text, speed, promise, resolve, reject, done: false };
+    this.requests.set(id, entry);
+    this.cache.set(key, entry);
     this.load().then(
       () => {
-        if (this.requests.has(id)) this.worker?.postMessage({ type: 'generate', id, text, voice, speed });
+        if (this.requests.get(id) === entry) this.worker?.postMessage({ type: 'generate', id, text, voice, speed });
       },
       (err: Error) => {
         this.requests.delete(id);
-        this.cache.delete(key);
+        if (this.cache.get(key) === entry) this.cache.delete(key);
         reject(err);
       },
     );
-    return pending;
+    return entry;
   }
 
+  private cancelPending(entry: Entry) {
+    this.worker?.postMessage({ type: 'cancel', id: entry.id });
+    if (this.cache.get(entry.key) === entry) this.cache.delete(entry.key);
+    this.requests.delete(entry.id);
+    entry.reject(new Error('canceled'));
+  }
+
+  /** Remove os trechos menos recentes fora da janela até respeitar o teto de memória. */
   private trimCache() {
-    while (this.cache.size > CACHE_LIMIT) {
-      const oldest = this.cache.keys().next().value as string;
-      this.cache.delete(oldest);
+    let seconds = 0;
+    for (const e of this.cache.values()) seconds += e.clip?.seconds ?? 0;
+    for (const [key, entry] of [...this.cache]) {
+      if (this.cache.size <= CACHE_MAX_ENTRIES && seconds <= CACHE_MAX_SECONDS) break;
+      if (this.protectedKeys.has(key) || !entry.done) continue;
+      this.cache.delete(key);
+      seconds -= entry.clip?.seconds ?? 0;
     }
+  }
+
+  private updateBufferInfo(upcoming: string[], voice: string, rate: number, target: number) {
+    let readyAhead = 0;
+    let readySeconds = 0;
+    for (const text of upcoming) {
+      const clip = this.cache.get(`${voice}|${text}`)?.clip;
+      if (!clip) break;
+      readyAhead += 1;
+      readySeconds += (clip.seconds * clip.speed) / rate;
+    }
+    let cachedSeconds = 0;
+    for (const e of this.cache.values()) cachedSeconds += e.clip?.seconds ?? 0;
+    let pending = 0;
+    for (const e of this.requests.values()) if (!e.done) pending += 1;
+    this.set({ buffer: { readyAhead, readySeconds, pending, targetSeconds: target, cachedSeconds } });
   }
 
   private ensureWorker(): WorkerLike {
@@ -258,41 +466,49 @@ export class KokoroEngine implements SpeechEngine {
         this.set({ status: 'ready', loadInfo: msg.info, progress: undefined });
       } else if (msg.type === 'error') {
         // Libera o worker com falha para permitir nova tentativa.
-        const message = msg.message;
-        this.fail(message);
+        this.fail(msg.message);
         this.worker?.terminate();
         this.worker = null;
       }
       return;
     }
-    const pending = this.requests.get(msg.id);
-    if (!pending) return;
+    const entry = this.requests.get(msg.id);
+    if (!entry) return; // cancelado: o resultado tardio é descartado
     this.requests.delete(msg.id);
     if (msg.type === 'audio') {
-      pending.done = true;
-      pending.resolve(msg);
+      const { audio, ...result } = msg;
+      const seconds = audio.length / msg.sampleRate;
+      const clip: Clip = { wav: wavBlob(audio, msg.sampleRate), seconds, speed: entry.speed, result };
+      entry.done = true;
+      entry.clip = clip;
+      this.learnedChars += entry.text.length;
+      this.learnedSeconds += seconds * entry.speed;
+      entry.resolve(clip);
+      this.trimCache();
     } else if (msg.type === 'cancelled') {
-      this.cache.delete(pending.key);
-      pending.reject(new Error('canceled'));
+      if (this.cache.get(entry.key) === entry) this.cache.delete(entry.key);
+      entry.reject(new Error('canceled'));
     } else if (msg.type === 'error') {
-      this.cache.delete(pending.key);
-      pending.reject(new Error(msg.message));
+      if (this.cache.get(entry.key) === entry) this.cache.delete(entry.key);
+      entry.reject(new Error(msg.message));
     }
   }
 
-  private recordMetrics(text: string, r: GenerateResult, latencyMs: number, prefetched: boolean) {
-    const audioSec = r.audio.length / r.sampleRate;
+  private recordMetrics(text: string, clip: Clip, latencyMs: number, prefetched: boolean) {
+    const r = clip.result;
     const m: SegmentMetrics = {
       chars: text.length,
       phonemes: r.phonemes.length,
-      audioSec,
+      audioSec: clip.seconds,
+      speed: clip.speed,
       phonemizeMs: r.phonemizeMs,
       inferenceMs: r.inferenceMs,
-      rtf: audioSec > 0 ? (r.phonemizeMs + r.inferenceMs) / (audioSec * 1000) : Infinity,
+      rtf: clip.seconds > 0 ? (r.phonemizeMs + r.inferenceMs) / (clip.seconds * 1000) : Infinity,
       latencyMs,
       prefetched,
       dropped: r.dropped,
     };
-    this.set({ metrics: [...this.state.metrics, m].slice(-METRICS_LIMIT) });
+    const metrics = [...this.state.metrics, m].slice(-METRICS_LIMIT);
+    this.set({ metrics, load: generationLoad(metrics, this.rate) });
   }
 }

@@ -38,6 +38,7 @@ export const FIXTURE_FILES: Record<string, string> = {
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="capa" href="capa.png" media-type="image/png" properties="cover-image"/>
     <item id="cap1" href="cap1.xhtml" media-type="application/xhtml+xml" properties="scripted"/>
     <item id="vazio" href="vazio.xhtml" media-type="application/xhtml+xml"/>
     <item id="cap2" href="cap2.xhtml" media-type="application/xhtml+xml"/>
@@ -84,6 +85,10 @@ export const FIXTURE_FILES: Record<string, string> = {
   ),
 };
 
+/** Capa sintética: PNG 1×1 (azul), criada para o projeto. */
+export const FIXTURE_COVER_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
 export async function buildFixtureEpub(): Promise<Uint8Array> {
   const zip = new JSZip();
   // O arquivo "mimetype" precisa ser o primeiro e sem compressão.
@@ -91,5 +96,6 @@ export async function buildFixtureEpub(): Promise<Uint8Array> {
   for (const [path, content] of Object.entries(FIXTURE_FILES)) {
     zip.file(path, content);
   }
+  zip.file('OEBPS/capa.png', FIXTURE_COVER_PNG_BASE64, { base64: true });
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/epub+zip' });
 }

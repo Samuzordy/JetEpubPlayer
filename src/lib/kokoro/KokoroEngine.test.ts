@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clampSpeed, KokoroEngine, type AudioOutput, type WorkerLike } from './KokoroEngine';
+import { clampSpeed, generationLoad, KokoroEngine, type AudioOutput, type PlayRequest, type WorkerLike } from './KokoroEngine';
 import type { FromWorker, ToWorker } from './protocol';
 
 class FakeWorker implements WorkerLike {
@@ -23,10 +23,22 @@ class FakeWorker implements WorkerLike {
 class FakeAudio implements AudioOutput {
   unlocks = 0;
   stops = 0;
-  playing: { samples: Float32Array; volume: number; onEnded: () => void } | null = null;
+  pauses = 0;
+  resumes = 0;
+  time = 0;
+  rate = 1;
+  volume = 1;
+  playing: PlayRequest | null = null;
   unlock() { this.unlocks += 1; }
-  play(samples: Float32Array, _r: number, volume: number, onEnded: () => void) { this.playing = { samples, volume, onEnded }; }
+  play(req: PlayRequest) { this.playing = req; this.rate = req.rate; this.volume = req.volume; this.time = req.startAt; }
+  pause() { this.pauses += 1; }
+  resume() { this.resumes += 1; }
   stop() { this.stops += 1; this.playing = null; }
+  setRate(rate: number) { this.rate = rate; }
+  setVolume(volume: number) { this.volume = volume; }
+  currentTime() { return this.time; }
+  seek(seconds: number) { this.time = seconds; }
+  volumeControllable() { return true; }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -73,7 +85,7 @@ describe('KokoroEngine', () => {
   it('carrega o modelo uma única vez', async () => {
     const { worker, engine } = setup();
     engine.speak('a', OPTS, {});
-    engine.prefetch('b', OPTS);
+    engine.prefetch(['b'], OPTS);
     void engine.load();
     expect(worker.sent.filter((m) => m.type === 'load')).toHaveLength(1);
   });
@@ -82,7 +94,7 @@ describe('KokoroEngine', () => {
     const { worker, audio, engine } = setup();
     void engine.load();
     worker.loadOk();
-    engine.prefetch('Próximo.', OPTS);
+    engine.prefetch(['Próximo.'], OPTS);
     await flush();
     const [gen] = worker.generates();
     worker.audio(gen!.id);
@@ -174,5 +186,191 @@ describe('KokoroEngine', () => {
     expect(worker.generates()[0]).toMatchObject({ voice: 'pf_dora', speed: 2 });
     expect(clampSpeed(0.1)).toBe(0.5);
     expect(clampSpeed(1.25)).toBe(1.25);
+  });
+});
+
+describe('KokoroEngine: player e buffer (etapa 2)', () => {
+  async function ready() {
+    const ctx = setup();
+    void ctx.engine.load();
+    ctx.worker.loadOk();
+    await flush();
+    return ctx;
+  }
+  const gens = (w: FakeWorker) => w.generates();
+  const text = (n: number, i = 0) => `${i}`.padEnd(n, 'x');
+
+  it('gera na velocidade escolhida e muda a velocidade do áudio atual sem gerar de novo', async () => {
+    const { worker, audio, engine } = await ready();
+    engine.speak('Trecho.', { ...OPTS, rate: 1.5 }, {});
+    await flush();
+    expect(gens(worker)[0]).toMatchObject({ speed: 1.5 });
+    worker.audio(gens(worker)[0]!.id, 4);
+    await flush();
+    expect(audio.rate).toBe(1); // gerado a 1,5x e tocado a 1,5x → playbackRate 1
+    engine.setRate(2);
+    expect(audio.rate).toBeCloseTo(2 / 1.5);
+    engine.setRate(0.75);
+    expect(audio.rate).toBeCloseTo(0.5);
+    expect(gens(worker)).toHaveLength(1);
+  });
+
+  it('trecho pré-gerado em outra velocidade é reaproveitado com playbackRate ajustado', async () => {
+    const { worker, audio, engine } = await ready();
+    engine.prefetch(['Próximo.'], OPTS); // rate 1
+    await flush();
+    worker.audio(gens(worker)[0]!.id, 2);
+    await flush();
+    engine.speak('Próximo.', { ...OPTS, rate: 2 }, {});
+    await flush();
+    expect(gens(worker)).toHaveLength(1);
+    expect(audio.rate).toBe(2);
+  });
+
+  it('volume, pausa, retomada, posição e busca atuam no áudio em reprodução', async () => {
+    const { worker, audio, engine } = await ready();
+    expect(engine.pause()).toBe(false); // nada tocando
+    const onStart = vi.fn();
+    engine.speak('Trecho.', { ...OPTS, rate: 2 }, { onStart }, 6);
+    await flush();
+    worker.audio(gens(worker)[0]!.id, 5); // 5 s gerados a 2x = 10 s a 1x
+    await flush();
+    expect(onStart).toHaveBeenCalledWith({ duration: 10 });
+    expect(audio.playing?.startAt).toBe(3); // 6 s a 1x = 3 s do arquivo
+    expect(engine.getPosition()).toBe(6);
+    engine.setVolume(0.2);
+    expect(audio.volume).toBe(0.2);
+    expect(engine.pause()).toBe(true);
+    expect(audio.pauses).toBe(1);
+    engine.resume();
+    expect(audio.resumes).toBe(1);
+    expect(engine.seekTo(2)).toBe(true);
+    expect(audio.time).toBe(1);
+    expect(engine.seekTo(99)).toBe(true);
+    expect(audio.time).toBeCloseTo(4.95); // limitado ao fim do arquivo
+  });
+
+  it('buffer: gera só os trechos necessários para o alvo, mais trechos em velocidade maior', async () => {
+    const upcoming = Array.from({ length: 16 }, (_, i) => text(100, i)); // ~7 s estimados cada
+    const slow = await ready();
+    slow.engine.prefetch(upcoming, OPTS);
+    await flush();
+    const at1x = gens(slow.worker).length;
+    const fast = await ready();
+    fast.engine.prefetch(upcoming, { ...OPTS, rate: 2 });
+    await flush();
+    const at2x = gens(fast.worker).length;
+    expect(at1x).toBeGreaterThanOrEqual(2);
+    expect(at1x).toBeLessThan(upcoming.length); // nunca o livro inteiro
+    expect(at2x).toBeGreaterThan(at1x);
+    expect(at2x).toBeLessThanOrEqual(12);
+    expect(fast.engine.getState().buffer).toMatchObject({ readyAhead: 0, pending: at2x });
+  });
+
+  it('buffer adaptativo: dispositivo lento mantém mais segundos à frente', async () => {
+    const { worker, engine } = await ready();
+    engine.speak('a', OPTS, {});
+    await flush();
+    // 1 s de áudio gerado em 500 ms → carga 0,5 a 1x
+    worker.audio(gens(worker)[0]!.id, 1);
+    await flush();
+    expect(engine.getState().load).toBeCloseTo(0.5);
+    engine.prefetch([text(50)], OPTS);
+    const relaxed = engine.getState().buffer!.targetSeconds;
+    engine.setRate(2); // a 2x a mesma geração ocupa o dobro do tempo de reprodução
+    expect(engine.getState().load).toBeCloseTo(1);
+    engine.prefetch([text(50)], { ...OPTS, rate: 2 });
+    expect(engine.getState().buffer!.targetSeconds).toBeGreaterThan(relaxed);
+    expect(generationLoad([], 1)).toBeUndefined();
+  });
+
+  it('mudança de posição cancela as gerações fora da nova janela e mantém o que já foi gerado', async () => {
+    const { worker, engine } = await ready();
+    engine.speak('A0', OPTS, {});
+    engine.prefetch(['A1', 'A2', 'A3'], OPTS);
+    await flush();
+    const [g0, g1] = gens(worker);
+    worker.audio(g0!.id);
+    worker.audio(g1!.id);
+    await flush();
+    engine.cancel(); // busca: Narrator cancela e fala o novo trecho
+    engine.speak('B0', OPTS, {});
+    engine.prefetch(['B1'], OPTS);
+    await flush();
+    const cancelled = worker.sent.filter((m) => m.type === 'cancel').map((m) => m.id);
+    expect(cancelled).toEqual(expect.arrayContaining([gens(worker)[2]!.id, gens(worker)[3]!.id]));
+    // Voltar à posição anterior reaproveita os trechos já gerados (A0, A1).
+    const before = gens(worker).length;
+    engine.speak('A0', OPTS, {});
+    engine.prefetch(['A1'], OPTS);
+    await flush();
+    expect(gens(worker)).toHaveLength(before);
+  });
+
+  it('nova janela de pré-geração cancela pedidos pendentes que saíram dela', async () => {
+    const { worker, engine } = await ready();
+    engine.prefetch(['A1', 'A2'], OPTS);
+    await flush();
+    const [a1, a2] = gens(worker);
+    worker.audio(a1!.id); // A1 pronto; A2 ainda pendente
+    await flush();
+    engine.prefetch(['C1'], OPTS);
+    await flush();
+    const cancelled = worker.sent.filter((m) => m.type === 'cancel').map((m) => m.id);
+    expect(cancelled).toEqual([a2!.id]);
+    worker.audio(a2!.id); // resultado tardio é descartado
+    expect(engine.getState().buffer).toMatchObject({ pending: 1 });
+  });
+
+  it('troca de voz gera de novo (o cache é por voz) e o áudio da voz antiga nunca toca', async () => {
+    const { worker, audio, engine } = await ready();
+    const oldStart = vi.fn();
+    engine.speak('Mesmo texto.', OPTS, { onStart: oldStart });
+    await flush();
+    const [g0] = gens(worker);
+    engine.cancel();
+    const newStart = vi.fn();
+    engine.speak('Mesmo texto.', { ...OPTS, voiceId: 'pf_dora' }, { onStart: newStart });
+    await flush();
+    worker.audio(g0!.id);
+    const [, g1] = gens(worker);
+    expect(g1).toMatchObject({ voice: 'pf_dora' });
+    worker.audio(g1!.id);
+    await flush();
+    expect(oldStart).not.toHaveBeenCalled();
+    expect(newStart).toHaveBeenCalledOnce();
+    expect(audio.playing).not.toBeNull();
+  });
+
+  it('limita a memória do cache e libera tudo ao trocar de livro', async () => {
+    const { worker, engine } = await ready();
+    for (let i = 0; i < 45; i++) {
+      engine.prefetch([`t${i}`], OPTS);
+      await flush();
+      worker.audio(gens(worker).at(-1)!.id, 10);
+      await flush();
+    }
+    engine.prefetch(['fim'], OPTS);
+    expect(engine.getState().buffer!.cachedSeconds).toBeLessThanOrEqual(300);
+    engine.releaseBuffer();
+    const before = gens(worker).length;
+    engine.prefetch(['t44'], OPTS);
+    await flush();
+    expect(gens(worker)).toHaveLength(before + 1); // não estava mais em memória
+    expect(worker.sent.filter((m) => m.type === 'load')).toHaveLength(1); // modelo não recarregado
+  });
+
+  it('erro do player é repassado; interrupção do sistema é avisada', async () => {
+    const { worker, audio, engine } = await ready();
+    const onError = vi.fn();
+    const onInterrupt = vi.fn();
+    engine.speak('x', OPTS, { onError, onInterrupt });
+    await flush();
+    worker.audio(gens(worker)[0]!.id);
+    await flush();
+    audio.playing!.onInterrupt();
+    audio.playing!.onError('not-allowed');
+    expect(onInterrupt).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith('not-allowed');
   });
 });

@@ -16,6 +16,8 @@ export type ParsedBook = {
   title: string;
   author?: string;
   language?: string;
+  /** Imagem de capa declarada no pacote (somente JPEG/PNG/GIF/WebP, até 5 MB). */
+  cover?: Blob;
   chapters: Chapter[];
 };
 
@@ -31,11 +33,33 @@ type EpubSection = {
 type NavItem = { href: string; label: string; subitems?: NavItem[] };
 type EpubBook = {
   opened: Promise<unknown>;
-  loaded: { metadata: Promise<{ title?: string; creator?: string; language?: string }>; navigation: Promise<{ toc: NavItem[] }> };
+  loaded: {
+    metadata: Promise<{ title?: string; creator?: string; language?: string }>;
+    navigation: Promise<{ toc: NavItem[] }>;
+    cover: Promise<string | undefined>;
+  };
+  archive?: { getBlob(url: string): Promise<Blob> | undefined };
   spine: { spineItems: EpubSection[] };
   load(path: string): Promise<unknown>;
   destroy(): void;
 };
+
+/** Tipos aceitos para a capa. SVG fica de fora (pode conter scripts/referências externas). */
+const COVER_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+const COVER_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Capa opcional: qualquer problema resulta em "sem capa", nunca em falha ao abrir o livro. */
+async function readCover(book: EpubBook): Promise<Blob | undefined> {
+  try {
+    const path = await book.loaded.cover;
+    if (!path || !book.archive) return undefined;
+    const blob = await book.archive.getBlob(path);
+    if (!blob || !COVER_TYPES.has(blob.type) || blob.size === 0 || blob.size > COVER_MAX_BYTES) return undefined;
+    return blob;
+  } catch {
+    return undefined;
+  }
+}
 
 const stripFragment = (href: string) => href.split('#')[0] ?? href;
 const basename = (href: string) => stripFragment(href).split('/').pop() ?? href;
@@ -84,11 +108,13 @@ export async function parseEpubData(data: ArrayBuffer, fallbackTitle = 'Título 
     if (chapters.length === 0) {
       throw new EpubError('Nenhum texto legível foi encontrado neste EPUB.');
     }
+    const cover = await readCover(book);
 
     return {
       title: normalizeWhitespace(metadata.title ?? '') || fallbackTitle,
       author: normalizeWhitespace(metadata.creator ?? '') || undefined,
       language: normalizeWhitespace(metadata.language ?? '') || undefined,
+      cover,
       chapters,
     };
   } catch (err) {

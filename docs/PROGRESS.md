@@ -4,10 +4,190 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 2 — Player completo (2026-12-15)
+
+**Status:** implementada; testes automatizados e testes em navegador real automatizado (Chrome desktop headless)
+executados. **Pendente:** teste manual auditivo dos controles, teste em iPhone real e confirmação da licença.
+**Nada foi publicado.**
+
+### Funcionalidades implementadas
+| Controle | Kokoro (principal) | Web Speech (fallback) |
+|---|---|---|
+| Play/pausa | Pausa no ponto exato do áudio; retomar continua do mesmo ponto, sem nova síntese | Pausar cancela a fala; retomar **recomeça o trecho** (pause/resume nativos são instáveis entre navegadores) |
+| Parar | Para e mantém o cursor no trecho | Igual |
+| ±15 s | Busca real no áudio do trecho; atravessa trechos/capítulos pela linha do tempo (durações reais + estimativa por caracteres) | **Aproximado:** vai ao início do trecho que contém a posição estimada (sem timeline na API); a interface diz "aproximado, por trecho" |
+| Capítulo anterior/próximo, seletor, barra | Barra navegável por trecho (aplica 300 ms após parar de arrastar, para não gerar áudio de cada trecho intermediário) | Igual |
+| Velocidade 0,75–2x | Ao vivo no áudio em reprodução (`playbackRate` com `preservesPitch`), sem nova síntese; trechos novos são gerados já na velocidade escolhida | Reinicia o trecho atual com a nova velocidade |
+| Volume 0–100% | Ao vivo. No iOS, o volume de elementos de mídia é somente leitura: o controle é desabilitado com aviso ("use os botões de volume") | Vale a partir do próximo trecho; alguns sistemas ignoram |
+| Voz/motor | Trocar a voz tocando reinicia o trecho atual com a nova voz; a pré-geração da voz antiga é cancelada | Igual |
+| Tempo | Decorrido e duração do capítulo, progresso e tempo restante do livro na velocidade atual. Valores não medidos aparecem com "≈" | Durações aprendidas do tempo de fala × velocidade |
+| Media Session | Título (capítulo), autor, livro, capa; play/pausa/parar/±15 s/capítulos pela central de mídia, fones e tela bloqueada | Sem efeito: a Web Speech não é mídia para o sistema |
+
+Também: capa do livro (JPEG/PNG/GIF/WebP até 5 MB, SVG recusada; sem capa → marcador), título/autor, capítulo atual,
+trecho em reprodução, estados (pronto, carregando modelo com %, gerando áudio, narrando, pausado, fim, erro), aviso
+discreto quando o dispositivo não acompanha a velocidade, painel "Métricas técnicas" recolhido (geração, RTF, carga,
+buffer, memória), atalhos de teclado (Espaço = play/pausa, ←/→ = ∓15 s fora de campos) e layout mobile-first com
+botões de 48–68 px.
+
+### Decisões técnicas
+1. **Saída do Kokoro trocada de Web Audio para um único elemento `<audio>`** com WAV 16 bits em memória (object URL,
+   revogada a cada troca). Motivos: pausa e busca exatas, velocidade com tom preservado sem nova síntese, integração com
+   a Media Session e mais chance de tocar em segundo plano no iOS. Um único elemento é desbloqueado no primeiro gesto
+   (play de um WAV silencioso) e reutilizado, o que evita bloqueios de autoplay nos trechos seguintes. `webAudioOutput.ts`
+   foi removido.
+2. **Velocidade híbrida:** o trecho é gerado na velocidade atual (parâmetro `speed` do modelo, prosódia nativa) e o
+   player compensa a diferença (`playbackRate = velocidade ÷ velocidade de geração`). O cache passou a ser por
+   `voz|texto` (qualquer velocidade serve), então mudar a velocidade nunca invalida o buffer. Medido: o custo de geração é
+   proporcional à duração do áudio gerado (RTF ~0,33 no WebGPU tanto a 1x quanto a 1,5x), logo gerar a 2x custa cerca de
+   metade por segundo de conteúdo.
+3. **Buffer adaptativo** (`KokoroEngine.prefetch`): alvo de 15 s de reprodução à frente, ampliado até 60 s conforme a
+   carga medida (`15 / (1 − carga)`); mínimo de 2 e máximo de 12 trechos; teto de 300 s de áudio em memória
+   (~14 MB) e 40 entradas, com descarte LRU fora da janela. Nunca gera o livro inteiro. Pedidos pendentes fora da
+   nova janela são cancelados no worker.
+4. **Correção de cancelamento no worker:** a inferência WASM bloqueia a thread do worker e a fila avançava por
+   microtarefas, então as mensagens `cancel` só eram lidas quando a fila esvaziava. Medido antes da correção: 11 trechos
+   obsoletos gerados (~30 s de CPU) após uma troca de voz, e 40 s sem áudio. Agora o worker cede ao event loop
+   (`setTimeout 0`) antes de cada operação; só o trecho que já está em inferência termina.
+5. **`SpeechEngine` com capacidades declaradas** (`exactPause`, `liveRate`, `liveVolume`, `seekWithinSegment`) e métodos
+   opcionais (`pause`, `resume`, `setRate`, `setVolume`, `getPosition`, `seekTo`, `releaseBuffer`). O `Narrator`
+   decide o comportamento a partir delas; a interface só oferece o que existe.
+6. **Narrator:** novo estado `paused`, `buffering`, contagem de falhas de buffer (`underruns`: espera > 400 ms entre
+   trechos), `seek`, `skip`, capítulos, `setRate`/`setVolume`/`setVoice` e `onInterrupt` (pausa do sistema, como uma
+   ligação, vira "Pausado"). Toda mudança de posição/voz/livro invalida a geração e cancela o motor: áudio antigo nunca
+   toca depois de uma mudança. Erro de autoplay (`NotAllowedError`) vira "Toque em Play para continuar".
+7. **Linha do tempo** (`src/lib/text/timeline.ts`): durações reais quando conhecidas; os demais trechos são estimados
+   por caracteres, com a taxa segundos/caractere aprendida (padrão 0,07 s). O progresso continua por caracteres (R09).
+8. **Capa** extraída do pacote (`cover-image`/`meta cover`) via EPUB.js, sem renderizar nada do EPUB.
+
+### Media Session, segundo plano e Safari (investigação; sem teste em aparelho)
+- **Media Session:** implementada. Com o Kokoro (elemento `<audio>`), o Chrome desktop mostrou metadados e estado
+  (`playing`/`none`) no teste automatizado. Controles na tela bloqueada do iOS **não foram verificados**.
+- **Segundo plano/tela bloqueada no iOS:** o Safari costuma manter um `<audio>` tocando com a tela bloqueada e permite
+  trocar a fonte do mesmo elemento entre trechos, mas o worker de geração pode ser suspenso ou desacelerado em segundo
+  plano. O buffer à frente (15–60 s) dá alguma margem; depois disso a narração pode parar até o app voltar ao primeiro
+  plano. Se o sistema pausar o áudio, o app mostra "Pausado" (evento `onInterrupt`). **Não verificado.** A Web Speech
+  no iOS normalmente para em segundo plano.
+- **Autoplay do Safari:** o primeiro Play desbloqueia o elemento de forma síncrona no toque; os trechos seguintes usam o
+  mesmo elemento. Se ainda assim o navegador bloquear, aparece erro acionável; não há nova tentativa automática.
+- `navigator.audioSession.type = 'playback'` (Safari 17+) continua sendo definido: toca com a chave de silêncio.
+- **Modo CPU (WASM)** continua o padrão e funciona sem WebGPU.
+- **Volume no iOS:** `HTMLMediaElement.volume` é somente leitura; detectado em tempo de execução, o controle fica
+  desabilitado com explicação.
+- **Não declaramos compatibilidade com iPhone:** nada desta etapa foi testado em aparelho real.
+
+### Medições reais (Chrome 158 desktop headless, Windows 11, livro de teste com texto natural escrito para o teste)
+| Métrica | WASM q8 (4 threads) | WebGPU fp32 |
+|---|---|---|
+| 1º áudio após Play (modelo em cache) | 3,1 s | 6,5 s |
+| Lacuna entre trechos (ended → playing), 1x | 18–31 ms (8 trocas) | 16–30 ms (8 trocas) |
+| Lacuna entre trechos, 1,5x | 17–46 ms (15 trocas) | 15–26 ms (15 trocas) |
+| Lacuna entre trechos, 2x | 17–29 ms (6 trocas) | 18–25 ms (5 trocas) |
+| RTF médio (geração ÷ duração gerada) | 0,63–0,65 | 0,32–0,36 |
+| Carga de geração a 1x / 1,5x | 43% / 63% | 31% / 36% |
+| Carga a 2x | 90% nos trechos pré-gerados a 1,5x e tocados a 2x; estimada em ~65% com trechos gerados a 2x | 50% (idem, misto) |
+| Áudio em memória (pico observado) | 124 s ≈ 5,7 MB | 146 s ≈ 6,7 MB |
+| Pausa → retomada | `currentTime` parado durante a pausa e retomado do mesmo ponto, mesma fonte | idem |
+| Mudança de velocidade tocando | mesma fonte, `playbackRate` 1,5, `preservesPitch` = true, 0 novas gerações | idem |
+| Erros de console | 0 | 0 |
+
+Observações: 1) as lacunas medidas são entre os eventos do elemento; o silêncio audível também inclui o silêncio que o
+próprio modelo gera no fim e no início dos trechos. 2) Antes da correção do worker, a fase a 1x após várias trocas
+rápidas ficou 40 s praticamente sem áudio (ver decisão 4); depois da correção, 8 trocas contínuas. 3) Neste PC, a 2x no
+WASM a carga fica perto do limite e o aviso pode aparecer; no WebGPU, não. 4) O headless confirma eventos e tempos do
+elemento de áudio, **não** a qualidade audível do time-stretch nem da voz.
+
+### Licença e distribuição
+**Recomendada: GPL-3.0-or-later, pendente de confirmação explícita do responsável** (registrada em `CLAUDE.md`).
+O espeak-ng (`@echogarden/espeak-ng-emscripten`, GPL-3.0) é empacotado no build (JS + WASM + `espeak-ng.data`).
+Obrigações ao distribuir (deploy público = distribuição do JS/WASM aos navegadores):
+- **espeak-ng (GPL-3.0):** oferecer o código-fonte correspondente (fonte do espeak-ng e do build Emscripten usado:
+  repositório do pacote Echogarden na versão fixada pelo lockfile), incluir o texto da GPL-3.0 e manter os avisos de
+  copyright. Com o projeto inteiro sob GPL-3.0-or-later e o repositório público, o código do app já atende à exigência
+  de fonte; falta registrar o link e a versão do fonte do espeak-ng.
+- **Kokoro-82M e vozes (Apache-2.0):** não são redistribuídos pelo app (baixados do Hugging Face em revisão fixa), mas
+  devem ser atribuídos no README (licença e origem).
+- **onnxruntime-web (MIT), React (MIT), EPUB.js (BSD-2), JSZip (MIT, da dupla MIT/GPL), pako (MIT+Zlib) e demais
+  MIT/BSD/ISC/Apache-2.0:** manter avisos de copyright e licenças. O Vite não gera arquivo de licenças de terceiros:
+  **antes da publicação**, criar `THIRD_PARTY_LICENSES` (ou similar) com essas licenças e servi-lo junto com o app.
+- Todas essas licenças são compatíveis com a GPL-3.0.
+
+### Segurança: pendência registrada para antes da publicação
+- `npm audit --omit=dev`: **`@xmldom/xmldom` <= 0.8.14 (alta; vários avisos de injeção e DoS na serialização/parsing),
+  dependência do `epubjs` 0.3.93** (o audit também marca o `epubjs`, moderada, por transitividade). Mesma análise da
+  Etapa 1: no navegador o EPUB.js usa o `DOMParser` nativo e não aciona o xmldom. O "fix" do npm é um downgrade do
+  epubjs. **Resolver antes da publicação pública** (`overrides` para xmldom 0.9.x com teste de regressão, ou trocar o
+  parser).
+- Capa: SVG recusada (poderia conter script/referências externas); tamanho e tipo limitados; object URLs revogadas.
+
+### Arquivos
+- Novos: `src/lib/text/timeline.ts`, `src/lib/audio/wav.ts`, `src/lib/kokoro/mediaElementOutput.ts`,
+  `src/lib/player/mediaSession.ts`, `src/components/PlayerControls.tsx`, `src/components/ProgressPanel.tsx` e os testes
+  `timeline.test.ts`, `wav.test.ts`, `Narrator.player.test.ts`.
+- Alterados: `src/lib/speech/SpeechEngine.ts` (capacidades e métodos opcionais), `src/lib/speech/Narrator.ts`,
+  `src/lib/kokoro/KokoroEngine.ts` (buffer adaptativo, controles ao vivo), `src/lib/kokoro/kokoro.worker.ts` (cede ao
+  event loop), `src/lib/kokoro/createKokoroEngine.ts`, `src/lib/epub/parseEpub.ts` (capa), `src/test/fixtureEpub.ts`
+  (capa PNG 1×1), `fixtures/livro-sintetico.epub` (regenerado), `src/App.tsx`, `src/components/KokoroPanel.tsx`,
+  `src/styles.css`, testes existentes (`KokoroEngine.test.ts`, `Narrator.test.ts`, `parseEpub.test.ts`), `CLAUDE.md`.
+- Removido: `src/lib/kokoro/webAudioOutput.ts` (substituído pelo elemento `<audio>`).
+
+### Testes
+**Automatizados (`npm run test`): 8 arquivos, 100 testes, todos passando** (55 anteriores + 45 novos).
+- Os 55 anteriores foram preservados. Ajustes feitos só nos dublês, pela mudança de interface: `FakeAudio` implementa
+  a nova `AudioOutput`, e `prefetch` recebe uma lista. Nenhuma asserção foi removida.
+- `Narrator.player.test.ts` (25): pausa exata e retomada; pausa durante a geração; pausa/retomada na Web Speech;
+  interrupção do sistema; parar em pausa; ±15 s dentro do trecho (busca), atravessando trechos/capítulos, nas bordas,
+  em pausa e aproximado na Web Speech; próximo/anterior/seletor de capítulo com callbacks antigos ignorados; busca
+  parada e em pausa; busca após o fim; pré-geração atravessando capítulos; velocidade ao vivo vs. reinício; volume ao
+  vivo vs. próximo trecho; troca de voz tocando e em pausa; troca de livro (libera buffer, ignora callbacks);
+  finalização; cliques rápidos (sem fila duplicada); erro de autoplay; contagem de falhas de buffer; posição/tempos;
+  duração medida na Web Speech.
+- `KokoroEngine.test.ts` (+10): geração na velocidade escolhida e velocidade ao vivo sem nova geração; reuso de trecho
+  gerado em outra velocidade; volume/pausa/retomada/posição/busca; janela do buffer maior a 2x e nunca o livro inteiro;
+  alvo adaptativo pela carga; cancelamento ao mudar de posição com reuso do já gerado; cancelamento de pendentes fora
+  da nova janela; troca de voz (cache por voz, áudio antigo nunca toca); teto de memória e `releaseBuffer` sem
+  recarregar o modelo; repasse de erro e interrupção do player.
+- `timeline.test.ts` (6), `wav.test.ts` (2), `parseEpub.test.ts` (+2: capa extraída; SVG/ausente ignorada).
+- `npm run lint`: sem erros. `npm run build`: sucesso.
+
+**Navegador real automatizado (Chrome desktop headless + Playwright; scripts e livro de teste no scratchpad, fora do
+projeto):** fluxo completo com Kokoro WASM e WebGPU (capa, troca de livro, Play, pausa exata, retomada, velocidade ao
+vivo, volume, ±15 s, troca de voz, próximo capítulo, seletor, barra, Media Session, continuidade a 1x/1,5x/2x, fim do
+livro, play após o fim, parar) e fallback Web Speech (pausa/retomada por reinício, velocidade, volume, +15 s, capítulo,
+parar). Layout conferido em captura de 390×844. Resultados na tabela acima.
+
+**Manuais:** nenhum realizado nesta etapa.
+
+### Limitações conhecidas
+- **iPhone/Safari não testado.** Tela bloqueada, segundo plano, Media Session no iOS, memória e desempenho do WASM no
+  aparelho são desconhecidos.
+- O time-stretch do navegador (velocidade aplicada a trechos já gerados) pode soar diferente da velocidade nativa do
+  modelo; a diferença só é audível em teste manual.
+- ±15 s depende de estimativas para trechos ainda não gerados; a posição de chegada é exata dentro do trecho alcançado,
+  mas o trecho alcançado pode diferir do esperado em ±1.
+- Web Speech: sem pausa exata, sem busca dentro do trecho, volume e velocidade não aplicáveis ao vivo, sem Media
+  Session. São limitações da API, sinalizadas na interface.
+- Trocar a voz reinicia o trecho atual (não preserva o ponto dentro dele).
+- Velocidade e volume não são persistidos (persistência é a Etapa 3).
+- Pausas reais entre frases dependem do silêncio que o próprio modelo gera; não foram ajustadas.
+
+### Como reproduzir
+```bash
+npm install
+npm run test && npm run lint && npm run build
+npm run dev          # http://localhost:5173
+npm run dev:https    # iPhone na mesma rede: https://<IP>:5173 (aceitar o certificado autoassinado)
+```
+Validação manual sugerida: importar um EPUB em português; Play; pausar e retomar (deve continuar da mesma palavra);
+±15 s; mudar a velocidade tocando (não deve haver espera); volume; trocar de voz e de capítulo; arrastar a barra;
+deixar tocar a 2x por alguns minutos e observar o aviso e as métricas; no iPhone, bloquear a tela e usar os controles
+da tela bloqueada.
+
+---
+
 ## Etapa 1.1 — Kokoro TTS (2026-12-15)
 
-**Status:** implementada e testada automaticamente no Chrome desktop. **Pendente:** validação auditiva sua (qualidade do
-português) e teste em iPhone real. **Pendente de decisão:** licença do projeto (espeak-ng é GPL-3.0; ver abaixo).
+**Status:** implementada e testada automaticamente no Chrome desktop. Validação auditiva **aprovada** pelo responsável
+(antes da Etapa 2). **Pendente:** teste em iPhone real. **Pendente de decisão:** licença do projeto (espeak-ng é GPL-3.0; ver abaixo).
 
 ### Decisões aprovadas registradas
 D01–D08 (Kokoro principal, Web Speech fallback, pt-BR prioritário, vozes pf_dora/pm_alex/pm_santa, máx. 2x, processamento

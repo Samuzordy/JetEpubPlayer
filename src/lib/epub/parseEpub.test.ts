@@ -106,3 +106,23 @@ describe('validação e erros', () => {
     await expect(parseEpubData(await zipWith(files))).rejects.toThrow(/Nenhum texto/);
   });
 });
+
+describe('capa', () => {
+  it('extrai a capa declarada (cover-image) como imagem', async () => {
+    const book = await parseEpubData(toArrayBuffer(await buildFixtureEpub()));
+    expect(book.cover?.type).toBe('image/png');
+    expect(book.cover?.size).toBeGreaterThan(0);
+  });
+
+  it('ignora capa SVG ou ausente sem impedir a leitura', async () => {
+    const files = { ...FIXTURE_FILES };
+    files['OEBPS/content.opf'] = files['OEBPS/content.opf']!.replace('capa.png" media-type="image/png"', 'capa.svg" media-type="image/svg+xml"');
+    files['OEBPS/capa.svg'] = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const svg = await parseEpubData(await zipWith(files));
+    expect(svg.cover).toBeUndefined();
+    expect(svg.chapters).toHaveLength(2);
+    const semCapa = { ...FIXTURE_FILES };
+    semCapa['OEBPS/content.opf'] = semCapa['OEBPS/content.opf']!.replace(/\s*<item id="capa"[^>]*\/>/, '');
+    expect((await parseEpubData(await zipWith(semCapa))).cover).toBeUndefined();
+  });
+});

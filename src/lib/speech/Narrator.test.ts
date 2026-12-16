@@ -131,7 +131,7 @@ describe('Narrator', () => {
 describe('Narrator: prefetch e troca de motor', () => {
   class PrefetchEngine extends FakeEngine {
     prefetched: string[] = [];
-    prefetch(text: string) { this.prefetched.push(text); }
+    prefetch(upcoming: string[]) { this.prefetched.push(upcoming[0]!); }
   }
 
   it('pede ao motor que prepare o próximo trecho, inclusive no próximo capítulo', () => {

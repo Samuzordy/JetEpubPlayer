@@ -176,6 +176,8 @@ async function handleGenerate(id: number, text: string, voice: string, speed: nu
   );
 }
 
+const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 self.onmessage = (event: MessageEvent<ToWorker>) => {
   const msg = event.data;
   if (msg.type === 'cancel') {
@@ -184,6 +186,9 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
   }
   // Uma operação por vez: a sessão ONNX não aceita execuções concorrentes.
   chain = chain.then(async () => {
+    // A inferência WASM bloqueia esta thread e a fila avança por microtarefas: sem ceder ao event loop,
+    // as mensagens `cancel` só seriam lidas quando a fila esvaziasse (trechos obsoletos seriam gerados).
+    await yieldToEventLoop();
     try {
       if (msg.type === 'load') {
         await handleLoad(msg.id, msg.presetId);

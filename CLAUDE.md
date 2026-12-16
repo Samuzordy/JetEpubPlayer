@@ -15,7 +15,7 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
 | D07 | Projeto público no GitHub, open source. |
 | D08 | Compatível com hospedagem estática na Vercel. |
 
-**Pendente de decisão do responsável:** licença do projeto. A fonemização pt-BR depende do espeak-ng (GPL-3.0); ver `docs/PROGRESS.md`, Etapa 1.1.
+**Licença recomendada: GPL-3.0-or-later — pendente de confirmação explícita do responsável.** A fonemização pt-BR depende do espeak-ng (GPL-3.0), empacotado no app; obrigações de distribuição em `docs/PROGRESS.md` (Etapa 2). Não publicar antes da confirmação.
 
 ## 2. Regras de trabalho do agente
 - Inspecione o diretório e as ferramentas instaladas antes de iniciar; não sobrescreva trabalho existente.
@@ -46,10 +46,10 @@ Fluxo: arquivo local → validação → metadados e spine → texto sanitizado 
 | R01 | Importar EPUB por seletor de arquivos | Arquivo válido abre; inválido recebe erro compreensível |
 | R02 | Identificar título, autor e capa quando presentes | Metadados ausentes têm fallback |
 | R03 | Extrair capítulos na ordem do spine | Texto sem tags, scripts ou menus de navegação indevidos; capítulos vazios ignorados |
-| R04 | Play, pause, retomar e parar | Nenhuma fila duplicada; retomada preserva posição lógica |
-| R05 | Avançar e retroceder | Pular um segmento ou parágrafo; navegar entre capítulos |
-| R06 | Velocidade | Oferecer 0,75x, 1x, 1,25x, 1,5x, 1,75x e 2x (máximo 2x, D05); aplicar ao próximo trecho ou reiniciar trecho atual de forma previsível. No Kokoro, a velocidade é um parâmetro de geração (trechos pré-gerados precisam ser regenerados) |
-| R07 | Volume | 0–100%, convertido para 0–1 na API; indicar limitações do dispositivo |
+| R04 | Play, pause, retomar e parar | Nenhuma fila duplicada; retomada preserva posição lógica. Kokoro: pausa no ponto exato do áudio. Web Speech: retomada recomeça o trecho |
+| R05 | Avançar e retroceder | ±15 s, próximo/anterior capítulo, seletor de capítulo e barra navegável por trecho. ±15 s é exato no Kokoro (duração real do áudio) e aproximado por trecho na Web Speech |
+| R06 | Velocidade | Oferecer 0,75x, 1x, 1,25x, 1,5x, 1,75x e 2x (máximo 2x, D05); Kokoro: aplicada ao áudio em reprodução (playbackRate com tom preservado), sem nova síntese; trechos novos já são gerados na velocidade escolhida. Web Speech: reinicia o trecho atual |
+| R07 | Volume | 0–100%, convertido para 0–1 na API; ao vivo no Kokoro, a partir do próximo trecho na Web Speech; no iOS o volume de mídia é do aparelho (controle desabilitado com aviso) |
 | R08 | Selecionar voz | Kokoro: pf_dora, pm_alex, pm_santa (D04). Web Speech: listar vozes do navegador, priorizar idioma do livro e português brasileiro. Seleção de motor e fallback explícitos |
 | R09 | Progresso e busca de posição | Barra por caracteres/segmentos, não por duração fictícia; seleção de capítulo e posição |
 | R10 | Persistir e retomar | Reabrir livro após recarregar página e voltar ao último segmento salvo |
@@ -68,12 +68,14 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 - Usar `cancel()` e reiniciar segmento quando necessário; `pause()`/`resume()` podem variar por navegador. Não prometer retomada na palavra exata. Nunca reiniciar automaticamente após erro sem limite.
 - Carregar vozes com `getVoices()` e evento `voiceschanged`; tratar lista inicialmente vazia. Iniciar reprodução por gesto explícito do usuário.
 - Exibir erro recuperável se síntese indisponível ou interrompida. Não simular reprodução se não houver áudio.
-- Não implementar botões “±15s” como se fossem exatos: a API não fornece timeline de áudio confiável. Usar “trecho anterior/próximo”.
+- ±15 s (aprovado na Etapa 2): no Kokoro usa a duração real do áudio gerado e estimativas por caracteres para trechos ainda não gerados; na Web Speech, que não tem timeline, vai para o início do trecho da posição estimada e a interface diz que é aproximado. Tempos não medidos são exibidos com “≈”.
 - Testar cedo no Safari do iPhone e Chrome/Edge desktop. Em iOS, reprodução em background, tela bloqueada, volume e velocidade dependem do sistema e da voz. Não contornar restrições com hacks frágeis.
 
-### 5.1 Kokoro (Etapa 1.1)
-- Código em `src/lib/kokoro/`. A geração roda num Web Worker (fonemização + inferência), o áudio toca via Web Audio e o `KokoroEngine` implementa `SpeechEngine` com `prefetch` do próximo trecho.
-- O modelo é carregado sob demanda (botão ou primeiro Play), com progresso por etapa; o Play desbloqueia o `AudioContext` de forma síncrona (iOS).
+### 5.1 Kokoro (Etapas 1.1 e 2)
+- Código em `src/lib/kokoro/`. A geração roda num Web Worker (fonemização + inferência). O áudio é convertido em WAV e toca num único elemento `<audio>` (`mediaElementOutput.ts`): pausa exata, busca, playbackRate com tom preservado, Media Session e melhor chance de tocar em segundo plano. O `KokoroEngine` implementa `SpeechEngine` com capacidades declaradas (`capabilities`).
+- O modelo é carregado sob demanda (botão ou primeiro Play), com progresso por etapa e nunca duas vezes; o Play desbloqueia o elemento de áudio de forma síncrona (iOS).
+- Buffer adaptativo: o Narrator informa os próximos 16 trechos e o motor gera só o necessário para 15–60 s de reprodução à frente (mais quando a carga medida se aproxima do limite), entre 2 e 12 trechos, com teto de ~300 s de áudio em memória (~14 MB). Pedidos fora da janela são cancelados. O worker cede ao event loop antes de cada operação, para que os cancelamentos tenham efeito imediato (a inferência WASM bloqueia a thread).
+- Carga de geração = tempo gerando ÷ tempo tocando na velocidade atual; acima de 90% (ou com pausas observadas entre trechos) a interface mostra um aviso discreto.
 - Presets: `wasm-q8` (padrão, ~88 MB) e `webgpu-fp32` (~310 MB). WebGPU e multithread exigem contexto seguro (HTTPS ou localhost) e isolamento de origem.
 - A fonemização precisa seguir o misaki `EspeakG2P` v1.0: espeak-ng `pt-br` com tonicidade, pontuação preservada, E2M para pares ligados, remoção de `^`/`-` e flags de idioma. Qualquer mudança deve manter `phonemize.test.ts` verde.
 - Limite de contexto: 510 fonemas por trecho. Os segmentos de até 200 caracteres ficam bem abaixo disso.
@@ -113,7 +115,7 @@ Tela única, sem estética elaborada: botão importar, biblioteca local, título
 - Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. Downloads permitidos: modelo e vozes Kokoro do Hugging Face (revisão fixa, sem enviar dados do livro); qualquer outra origem externa requer aprovação. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
 - Não quebrar DRM. Arquivos protegidos ou incompatíveis recebem erro claro. Não incluir livros do usuário no GitHub nem distribuir material protegido sem autorização.
 - Testar com EPUB de domínio público/licença compatível ou fixture sintética criada para o projeto.
-- Sugerir licença MIT para código próprio, sujeita à aprovação do responsável; verificar licenças de dependências. Não publicar segredos ou arquivos pessoais.
+- Licença recomendada GPL-3.0-or-later (exigida na prática pelo espeak-ng empacotado), pendente de confirmação do responsável; verificar licenças de dependências. Resolver a vulnerabilidade do `@xmldom/xmldom` (dependência do EPUB.js) antes da publicação pública. Não publicar segredos ou arquivos pessoais.
 
 ## 9. Estrutura sugerida
 ```text

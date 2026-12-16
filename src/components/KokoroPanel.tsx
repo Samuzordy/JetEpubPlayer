@@ -30,22 +30,24 @@ type Props = {
   onLoad: () => void;
   onFallback: () => void;
   bookLanguage?: string;
-  disabled: boolean;
+  /** Troca de preset bloqueada durante a reprodução (reinicia o worker). */
+  presetLocked: boolean;
 };
 
-export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, disabled }: Props) {
+export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, presetLocked }: Props) {
   const preset = KOKORO_PRESETS.find((p) => p.id === state.presetId)!;
   const last = state.metrics.at(-1);
   const summary = summarize(state.metrics);
   const progress = state.progress;
   const pct = progress && progress.total > 0 ? Math.round((progress.loaded / progress.total) * 100) : undefined;
   const info = state.loadInfo;
+  const buffer = state.buffer;
 
   return (
     <div className="engine-panel">
       <label className="field">
         Voz Kokoro
-        <select value={voiceId} onChange={(e: ChangeEvent<HTMLSelectElement>) => onVoiceChange(e.target.value)} disabled={disabled}>
+        <select value={voiceId} onChange={(e: ChangeEvent<HTMLSelectElement>) => onVoiceChange(e.target.value)}>
           {KOKORO_PT_VOICES.map((v) => (
             <option key={v.id} value={v.id}>{v.name} — {v.id}</option>
           ))}
@@ -53,7 +55,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
       </label>
       <label className="field">
         Processamento
-        <select value={state.presetId} onChange={(e) => onPresetChange(e.target.value)} disabled={disabled || state.status === 'loading'}>
+        <select value={state.presetId} onChange={(e) => onPresetChange(e.target.value)} disabled={presetLocked || state.status === 'loading'}>
           {KOKORO_PRESETS.map((p) => (
             <option key={p.id} value={p.id}>{p.label} — modelo ~{p.approxMB} MB</option>
           ))}
@@ -99,7 +101,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
 
       {(last || info) && (
         <details className="metrics">
-          <summary>Métricas</summary>
+          <summary>Métricas técnicas</summary>
           {info && (
             <p>
               Carregamento: total {fmt(info.totalMs)} ms ·{' '}
@@ -109,7 +111,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
           )}
           {last && (
             <p>
-              Último trecho: {last.chars} caracteres → {fmt(last.audioSec, 1)} s de áudio · geração{' '}
+              Último trecho: {last.chars} caracteres → {fmt(last.audioSec, 1)} s de áudio (gerado a {fmt(last.speed, 2)}x) · geração{' '}
               {fmt(last.phonemizeMs + last.inferenceMs)} ms (fonemas {fmt(last.phonemizeMs)} ms) · RTF {fmt(last.rtf, 2)} ·
               latência {fmt(last.latencyMs)} ms{last.prefetched ? ' (pré-gerado)' : ''}
               {last.dropped.length > 0 && ` · símbolos descartados: ${last.dropped.join(' ')}`}
@@ -119,6 +121,15 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
             <p>
               Média de {summary.count} trecho(s): RTF {fmt(summary.rtf, 2)} ({summary.rtf < 1 ? 'mais rápido' : 'mais lento'} que
               o tempo real) · {fmt(summary.audioSec, 1)} s de áudio
+            </p>
+          )}
+          {state.load !== undefined && (
+            <p>Carga de geração na velocidade atual: {fmt(state.load * 100)}% do tempo de reprodução (acima de ~90% podem ocorrer pausas)</p>
+          )}
+          {buffer && (
+            <p>
+              Buffer: {buffer.readyAhead} trecho(s) prontos à frente ({fmt(buffer.readySeconds, 1)} s; alvo {fmt(buffer.targetSeconds)} s) ·{' '}
+              {buffer.pending} em geração · {fmt(buffer.cachedSeconds)} s de áudio em memória (≈ {mb(buffer.cachedSeconds * 48000)})
             </p>
           )}
         </details>
