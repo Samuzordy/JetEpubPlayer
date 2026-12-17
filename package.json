@@ -2,6 +2,8 @@
   "name": "epub-voice-player",
   "private": true,
   "version": "0.0.1",
+  "license": "GPL-3.0-or-later",
+  "description": "Narração local de livros EPUB sem DRM no navegador (Kokoro, Pocket TTS, Web Speech).",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,7 +19,6 @@
     "bench:narration": "node scripts/bench-narration.mjs"
   },
   "dependencies": {
-    "@echogarden/espeak-ng-emscripten": "^0.3.5",
     "epubjs": "^0.3.93",
     "idb": "^8.0.4",
     "onnxruntime-web": "^1.31.1",

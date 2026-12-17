@@ -2,6 +2,11 @@
 
 Thanks for your interest! / Obrigado pelo interesse! Issues and pull requests in English or Portuguese are welcome.
 
+## License
+
+JetEpubPlayer is licensed under GPL-3.0-or-later (`LICENSE`). By contributing you agree that your contribution is
+distributed under the same license.
+
 ## Ground rules
 
 - **Privacy first.** Book text must never leave the browser: no backend, telemetry, analytics or logging of book content.
@@ -14,6 +19,9 @@ Thanks for your interest! / Obrigado pelo interesse! Issues and pull requests in
 - **No paid services, API keys or secrets.**
 - **Model files** are pinned to a revision and a SHA-256 (`src/lib/kokoro/config.ts`, `src/lib/pocket/config.ts`). If
   you change a revision, update the hashes and `THIRD_PARTY_LICENSES.md`, and check the license of the new files.
+- **eSpeak NG** is built from `vendor/espeak-ng/` (source archive + patch + `build.sh`). Do not replace the binary
+  without updating the source, the patch, the checksums in `README.md`/`build.sh` and comparing the Portuguese IPA
+  output with the previous build.
 - **Kokoro phonemization** must keep `phonemize.test.ts` green; **Pocket TTS text handling** must keep `text.test.ts`,
   `numbers.test.ts` and `sentencepiece.test.ts` green.
 

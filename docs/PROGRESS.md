@@ -4,6 +4,167 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 4.1 — Resolução dos impedimentos de publicação (2026-12-17)
+
+**Status:** implementada. Base: Etapa 4 aprovada tecnicamente, condicionada a estas pendências. Decisões autorizadas
+pelo responsável: GPL-3.0-or-later como licença oficial; limpeza do histórico Git com backup prévio; três motores
+preservados; nada de funcionalidades novas. **Nada foi publicado**; nenhum repositório remoto foi criado. Os 252 testes
+anteriores foram preservados.
+
+### 1. Licença
+- `LICENSE`: texto oficial da GPL-3.0, baixado de gnu.org (SHA-256 `3972dc97…6986`, conferido por teste).
+- `package.json`: `"license": "GPL-3.0-or-later"`. READMEs, CONTRIBUTING, THIRD_PARTY_LICENSES, CLAUDE.md (D10) e
+  rodapé do app atualizados. As licenças dos componentes de terceiros foram mantidas.
+- O build inclui `LICENSE.txt`, `THIRD_PARTY_LICENSES.md` e `licenses/espeak-ng/` (lista em `license-files.json`,
+  teste `buildLicenses.test.ts`).
+- `.gitattributes` desativa a conversão de fim de linha em `LICENSE` e `vendor/espeak-ng/**` (SHA-256 e bash).
+
+### 2. espeak-ng: procedência e recompilação
+- **Procedência do pacote 0.3.5: não comprovável.**
+  - O pacote não registra o commit de origem.
+  - O branch `fork` do Echogarden foi reescrito (rebase em 2026-07), então os commits originais sumiram dele.
+  - As instruções do pacote usam `emsdk latest`, sem versão fixa.
+  - O candidato da Etapa 4 (`ae87fc2e`) é um commit do espeak-ng oficial, não do fork, e não corresponde aos dados.
+- **O que foi comprovado:**
+  - O `espeak-ng.data` do pacote não muda desde 2024-10-17.
+  - Os dados compilados do espeak-ng oficial **`21ac2203`** (o master nessa data) são idênticos byte a byte aos do
+    pacote em todos os arquivos de português, inglês e fonemas, e em 348 dos 459 no total. O restante são
+    dicionários de outras escritas e arquivos da antiga instalação via autotools.
+- **Recompilação** (`vendor/espeak-ng/`):
+  - Fonte: tarball oficial do espeak-ng `21ac2203`, sem alterações, mais um patch com o porte Emscripten do fork
+    Echogarden (commit `9a550bef`). A única adaptação do patch está em `wctype.h`: as macros ficam desativadas só no
+    Emscripten, a mesma correção adotada depois pelo espeak-ng oficial em `690ee601`.
+  - Ferramentas: emsdk **6.0.3** (a "latest" na data do commit do fork), CMake 3.31.6, Ninja 1.11.1 e Zig 0.14.1
+    como compilador nativo, só para compilar os dados.
+  - `build.sh` confere o SHA-256 do fonte e do patch e reproduz o `build-emscripten.sh` e o `emscripten/Makefile`.
+  - Dois builds limpos geraram `espeak-ng.js` idêntico e dados de português idênticos. Cerca de 10 dicionários de
+    outras escritas variam entre execuções; a causa provável é um bug conhecido, corrigido no oficial em `96f0dbfb`,
+    posterior ao commit usado.
+  - Toolchain e build ficaram em `C:/Users/<usuário>/Documents/Projetinhos/JetEpubPlayer/espeak-build/`, fora do
+    repositório. Pode ser apagado; o `build.sh` recria tudo.
+- **Validação da fonemização pt-BR:**
+  - **IPA idêntico ao do 0.3.5 nas 1.330 frases** do corpus: texto sintético mais casos difíceis (números, dinheiro,
+    abreviações, nasais, hífen, estrangeirismos, pontuação).
+  - Novo teste `espeakReference.test.ts`, com a referência versionada em
+    `src/lib/kokoro/__fixtures__/espeak-ipa-ptbr.json` e o gerador em `scripts/espeak-ipa-corpus.mjs`.
+  - O `phonemize.test.ts` continua verde.
+- **Alternativa rejeitada:** compilar o HEAD atual do fork (espeak-ng de 2026) mudava o IPA de **1.318 das 1.330
+  frases**, porque as regras do português foram reescritas no oficial em 2026-01. Seria regressão no Kokoro, que foi
+  treinado com os fonemas antigos.
+- **Distribuição (GPL §6(d)):** o fonte, o patch, o `build.sh`, o README de procedência e as quatro licenças
+  (COPYING, APACHE, BSD2, UCD) estão no repositório e são servidos pelo app em `/licenses/espeak-ng/`, no mesmo lugar
+  que o binário. O pacote npm `@echogarden/espeak-ng-emscripten` foi removido.
+- **Kokoro sem regressão:** mesmo IPA e, portanto, mesmos tokens. No navegador: 1º áudio em 19,0 s em perfil limpo,
+  25 trechos e 0 faltas em 3 min, 0 violações de CSP.
+
+### 3. Pocket TTS: termos nas revisões fixas
+- **Pesos ONNX** (`KevinAHM/pocket-tts-onnx@58a6d00c`, sem login):
+  - Card com `license: cc-by-4.0`; "Models: CC BY 4.0 (inherited); Code: Apache 2.0"; `onnx/LICENSE` com o texto
+    CC BY 4.0.
+- **Distribuição oficial da Kyutai sem clonagem** (`kyutai/pocket-tts-without-voice-cloning@e041936c`, sem login,
+  CC BY 4.0):
+  - Publica os mesmos pesos portugueses `169e79c7…` de origem do export; o tokenizador é idêntico (`3aa51309…`).
+  - É a referência de licenciamento: a própria Kyutai distribui esses pesos abertamente sob CC BY 4.0.
+  - As vozes vêm de `languages/portuguese/embeddings/`. A documentação anterior dizia `embeddings/`; o código sempre
+    usou o caminho correto.
+- **As seis vozes:**
+  - Gravação de origem de cada uma pelo código oficial (`kyutai-labs/pocket-tts@046e5cbb`, `utils.py`); licença pelo
+    README de `kyutai/tts-voices@323332d3`.
+  - alba: `alba-mackenna/casual` (CC BY 4.0).
+  - azelma, eponine e george: VCTK p303, p262 e p315 (CC BY 4.0).
+  - javert: `voice-donations/Butter` (CC0).
+  - peter_yearsley: `voice-zero` (CC0).
+- **Correção da Etapa 4:** o aviso de "uso proibido" da Kyutai **está nos dois repositórios usados**, não só no
+  repositório com login.
+  - O app cumpre o aviso: sem clonagem, só vozes licenciadas e narração rotulada como sintetizada.
+  - Novo nesta etapa: créditos e aviso de uso responsável no painel do Pocket.
+  - Os pesos não são distribuídos pelo projeto, e o aviso não acrescenta termos ao código GPL.
+  - Não foi encontrada incompatibilidade técnica. Se o aviso vincula juridicamente ao lado da CC BY 4.0 fica para
+    avaliação jurídica; registrado como ponto de atenção, sem presumir autorização.
+- Modelos e vozes não foram trocados.
+
+### 4. Privacidade e histórico Git
+- **Raiz Git:** `Jet-epub-player/`, só o projeto.
+  - A pasta pessoal tem um `.git` próprio, preexistente, sem commits e sem rastrear o projeto. Não foi alterado.
+- **Backup privado** em `C:/Users/<usuário>/Documents/Projetinhos/JetEpubPlayer/backups/2026-12-17-antes-limpeza/`,
+  fora do repositório:
+  - `jet-epub-player-all.bundle` (todas as refs), `jet-epub-player-worktree-com-git.tar` e `SHA256SUMS`.
+  - Verificação: `git bundle verify` ok; clone restaurado com `git fsck --full` sem erros, 7 commits e mesma árvore
+    do original. **Não publicar.**
+- **Varredura:**
+  - Em todos os commits e mensagens: caminho pessoal, IPs privados, e-mails, nome do computador e domínio da empresa.
+  - Nas fixtures binárias: o EPUB descompactado, o EPUB corrompido e o `tokenizer.model`.
+  - Achados: só `C:/Users/<pasta pessoal>` e um IP da rede local, ambos no `PROGRESS.md` de 6 commits.
+- **Limpeza:**
+  - `git-filter-repo --replace-text` numa cópia separada, trocando por `C:/Users/<usuário>` e `192.168.x.y`.
+  - Conferido commit a commit: só o `PROGRESS.md` mudou; autor, datas e mensagens foram preservados; a árvore final
+    ficou idêntica.
+  - Aplicado ao repositório original. Depois: reflog expirado, `gc --prune=now`, `ORIG_HEAD`/`FETCH_HEAD`
+    removidos, cópia temporária apagada.
+  - Os commits antigos não existem mais no repositório; nova varredura: 0 ocorrências.
+- **Novos hashes:**
+
+  | Etapa | Antes | Depois |
+  |---|---|---|
+  | 1 | `c6ef26c` | `b50b8f3` |
+  | 1.1 | `5008b40` | `7117438` |
+  | 2 | `d650707` | `111ba5c` |
+  | 2.1 | `17e2ad8` | `d477635` |
+  | 2.2 | `b7e1e45` | `bd77064` |
+  | 3 | `987d8bc` | `585a222` |
+  | 4 | `9b9c77b` | `6bdc7ca` |
+
+- **Mantido:** o nome e o e-mail do autor nos metadados dos commits (identidade Git, padrão). Trocar para um e-mail
+  `noreply` do GitHub antes de publicar é decisão do responsável.
+- Os únicos e-mails dentro do `espeak-ng.data` são os dos mantenedores públicos do espeak-ng (conteúdo oficial).
+
+### 5. Validação
+- `npm run test` → 29 arquivos, **259 testes**, todos passando (252 anteriores + 5 de licenças/fonte + 2 de IPA de
+  referência).
+- `npm run lint` limpo; `npx tsc -b` limpo; `npm run build` ok; `npm audit` → 0 vulnerabilidades.
+- O `dist/` contém `LICENSE.txt`, `THIRD_PARTY_LICENSES.md`, as licenças do espeak-ng, o tarball do fonte e os
+  patches. Tarball, LICENSE e `.data` são idênticos aos do repositório (conferido com `cmp`).
+- `npm run smoke` → **19/19 OK**. Inclui CSP, isolamento, recarga, 90 trocas de motor, EPUBs corrompido, hostil,
+  grande e de 60 MB, URLs blob e remoção.
+- **Três motores no Chrome real**, build de produção com CSP, perfil limpo:
+
+  | Motor | 1º áudio | Faltas de áudio | Memória | CSP / console |
+  |---|---|---|---|---|
+  | Kokoro 1x, 3 min, com biblioteca | 19,0 s | 0 (25 trechos, junção mediana 23 ms) | 449–451 MB | 0 / 0 |
+  | Pocket 1x, 90 s | 17,4 s | 0 (19 trechos, junção mediana 20 ms) | 337 MB | 0 / 0 |
+  | Voz do navegador, 60 s | 0,3 s até o início da fala | — | 7 MB | 0 / 0 |
+  | Trocas (6, Play após cada uma) | — | 6/6 narrando | 7 MB ao trocar (modelo descarregado); tocando: Kokoro 449, Pocket 100–314, voz do navegador 240 | 0 / 0 |
+
+- O script de benchmark foi ajustado: a voz do navegador não usa `<audio>`, então o 1º áudio é medido pelo status
+  "Narrando".
+- Ambiente de teste: no Git Bash deste PC o Vitest carrega duas cópias de si mesmo ("failed to find the current
+  suite"). Os testes foram rodados pelo PowerShell; o código não tem relação com isso (o CI usa Linux).
+
+### Impedimentos
+- **Resolvidos:**
+  - Licença do projeto.
+  - Código-fonte correspondente do espeak-ng.
+  - Documentação de origem e licença das vozes do Pocket.
+  - Dados pessoais no histórico.
+- **Restantes:**
+  1. iPhone/Safari sem teste em aparelho real (roteiro em `docs/MOBILE_TESTING.md`).
+  2. Aviso de "uso proibido" da Kyutai: aplicabilidade jurídica ao lado da CC BY 4.0 não avaliada (o app cumpre;
+     sem incompatibilidade técnica identificada).
+  3. Na publicação (Etapa 5): o app precisa apontar para o fonte do próprio projeto (repositório público no commit
+     publicado); decidir o e-mail do autor nos commits; executar o CI no remoto.
+
+### Arquivos
+- **Novos:** `LICENSE`, `.gitattributes`, `license-files.json`, `vendor/espeak-ng/` (dist, source, licenses,
+  `build.sh`, README), `src/test/buildLicenses.test.ts`, `src/lib/kokoro/espeakReference.test.ts`,
+  `src/lib/kokoro/__fixtures__/espeak-ipa-ptbr.json`, `scripts/espeak-ipa-corpus.mjs`,
+  `scripts/lib/espeak-casos.txt`.
+- **Alterados:** `package.json`/lock (licença, sem o pacote do espeak-ng), `vite.config.ts`, `eslint.config.js`,
+  `src/lib/kokoro/espeak.ts`, `kokoro.worker.ts`, `App.tsx` (rodapé e aviso do Pocket),
+  `scripts/bench-narration.mjs`, `THIRD_PARTY_LICENSES.md`, READMEs, CONTRIBUTING, CLAUDE.md, este arquivo.
+- **Removido:** `src/types/espeak.d.ts`.
+
+---
+
 ## Etapa 4 — Segurança, estabilização e acabamento (2026-12-17)
 
 **Status:** implementada. Testes automatizados e verificações em navegador real automatizado (Chrome desktop headless,

@@ -730,6 +730,13 @@ export default function App() {
             </p>
           ))}
 
+          {engineKind === 'pocket' && (
+            <p className="note">
+              Pocket TTS (Kyutai, CC BY 4.0), vozes VCTK, Alba MacKenna e doações CC0. Uso responsável, conforme a Kyutai: não
+              use para imitar pessoas nem apresente o áudio gerado como gravação real.
+            </p>
+          )}
+
           {neural ? (
             <NeuralEnginePanel
               key={engineKind}
@@ -795,7 +802,9 @@ export default function App() {
         <p>No iPhone, a narração pode parar com a tela bloqueada ou o app em segundo plano. Tempos com “≈” são estimados.</p>
         <p>
           Vozes: Kokoro-82M (hexgrad, Apache-2.0); Pocket TTS (Kyutai, CC BY 4.0; export ONNX de KevinAHM; vozes de VCTK,
-          Alba MacKenna e doações CC0). <a href="/THIRD_PARTY_LICENSES.md">Licenças e créditos</a>.
+          Alba MacKenna e doações CC0). Fonemas: eSpeak NG (GPL-3.0-or-later). JetEpubPlayer é software livre (GPL-3.0-or-later).{' '}
+          <a href="/THIRD_PARTY_LICENSES.md">Licenças e créditos</a> · <a href="/LICENSE.txt">Licença</a> ·{' '}
+          <a href="/licenses/espeak-ng/README.md">Código-fonte do eSpeak NG</a>.
         </p>
       </footer>
     </main>

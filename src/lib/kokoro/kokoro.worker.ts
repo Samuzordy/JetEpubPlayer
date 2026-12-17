@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // Web Worker do Kokoro: fonemização (espeak-ng) + inferência (ONNX Runtime Web) fora da thread da interface.
 // O texto do livro nunca sai do navegador; só o modelo e as vozes são baixados (Hugging Face, revisão fixa).
-import espeakDataUrl from '@echogarden/espeak-ng-emscripten/espeak-ng.data?url';
+import espeakDataUrl from '../../../vendor/espeak-ng/dist/espeak-ng.data?url';
 import type * as Ort from 'onnxruntime-web';
 import {
   KOKORO_SAMPLE_RATE,

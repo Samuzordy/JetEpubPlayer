@@ -46,11 +46,18 @@ try {
 
   const t0 = await page.evaluate(() => performance.now());
   await page.getByRole('button', { name: 'Reproduzir' }).click();
-  // 1º áudio: primeiro evento "playing" de um WAV (o desbloqueio inicial toca um WAV silencioso curto).
-  await page.waitForFunction(() => window.__probe.audio.filter((e) => e.type === 'playing').length >= 2, null, { timeout: 600000 });
-  const firstAudio = await page.evaluate((t) => window.__probe.audio.filter((e) => e.type === 'playing')[1].t - t, t0);
+  // 1º áudio: motores neurais = primeiro evento "playing" de um WAV (o desbloqueio inicial toca um WAV silencioso
+  // curto). A voz do navegador não usa <audio>: mede até o status "Narrando" (início da fala informado pela API).
+  let firstAudio;
+  if (engine === 'webspeech') {
+    await page.waitForFunction(() => /^Narrando/.test(document.querySelector('p.status')?.textContent ?? ''), null, { timeout: 60000 });
+    firstAudio = (await page.evaluate(() => performance.now())) - t0;
+  } else {
+    await page.waitForFunction(() => window.__probe.audio.filter((e) => e.type === 'playing').length >= 2, null, { timeout: 600000 });
+    firstAudio = await page.evaluate((t) => window.__probe.audio.filter((e) => e.type === 'playing')[1].t - t, t0);
+  }
   out.firstAudioMs = Math.round(firstAudio);
-  r.check(`${engine}: 1º áudio`, true, `${(firstAudio / 1000).toFixed(1)} s (inclui download e verificação no 1º uso)`);
+  r.check(`${engine}: 1º áudio`, true, `${(firstAudio / 1000).toFixed(1)} s${engine === 'webspeech' ? ' (início da fala)' : ' (inclui download e verificação no 1º uso)'}`);
 
   const start = Date.now();
   let lastLib = start;
@@ -90,7 +97,7 @@ try {
   out.gapMedianMs = Math.round(gaps[Math.floor(gaps.length / 2)] ?? 0);
   out.gapMaxMs = Math.round(gaps.at(-1) ?? 0);
   out.underruns = underruns.map(Math.round);
-  r.check(`${engine}: narração contínua`, underruns.length === 0, `${out.segments} trechos · junção (eventos) mediana ${out.gapMedianMs} ms, máx. ${out.gapMaxMs} ms · faltas: ${underruns.length}`);
+  if (engine !== 'webspeech') r.check(`${engine}: narração contínua`, underruns.length === 0, `${out.segments} trechos · junção (eventos) mediana ${out.gapMedianMs} ms, máx. ${out.gapMaxMs} ms · faltas: ${underruns.length}`);
   const heaps = out.samples.map((s) => s.heapMB).filter((x) => x !== null);
   const ua = out.samples.map((s) => s.uaMemMB).filter((x) => x !== null);
   r.check(`${engine}: memória estável`, true, `heap JS ${Math.min(...heaps)}–${Math.max(...heaps)} MB · página+workers ${ua.join(' → ')} MB`);

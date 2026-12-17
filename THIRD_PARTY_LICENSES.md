@@ -4,8 +4,9 @@ This file lists the third-party software and models used by JetEpubPlayer (`epub
 attributions they require. It is part of the source tree and is also copied into the build (`dist/`), so the deployed app
 links to it.
 
-> **Project license:** GPL-3.0-or-later is the recommended license (the app bundles eSpeak NG, which is GPL-3.0), but it is
-> **pending explicit confirmation by the owner**. Until then the project has no declared license and must not be published.
+> **Project license:** JetEpubPlayer is licensed under the **GNU General Public License v3.0 or later**
+> (`GPL-3.0-or-later`, adopted by the owner on 2026-12-17). Full text in [`LICENSE`](LICENSE), also served by the app at
+> `/LICENSE.txt`. The components below keep their own licenses.
 
 Audit date: 2026-12-17. Versions are those in `package-lock.json`; model revisions are pinned in
 `src/lib/kokoro/config.ts` and `src/lib/pocket/config.ts`, with the SHA-256 of every file checked at download time.
@@ -14,21 +15,26 @@ Audit date: 2026-12-17. Versions are those in `package-lock.json`; model revisio
 
 ## 1. Code bundled in the app (shipped to the browser)
 
-### eSpeak NG (Emscripten build) — GPL-3.0
+### eSpeak NG (WebAssembly build) — GPL-3.0-or-later
 
-- Package: `@echogarden/espeak-ng-emscripten` 0.3.5 (npm), license `GPL-3.0` (`COPYING` in the package, copied to
-  `dist/licenses/espeak-ng-COPYING.txt`).
-- Bundled files: `espeak-ng.js`, the WASM inside it and `espeak-ng.data` (phoneme data and language dictionaries).
-- Used only to phonemize Brazilian Portuguese text for Kokoro, in a Web Worker.
-- Upstream: eSpeak NG, <https://github.com/espeak-ng/espeak-ng> (GPL-3.0-or-later).
-- Build sources: the package README says it is built from the `fork` branch of
-  <https://github.com/echogarden-project/espeak-ng>, with the build scripts of
-  <https://github.com/echogarden-project/espeak-ng-emscripten>.
-- **Corresponding Source (GPL-3.0 §6): not yet pinned.** The package does not record the commit it was built from. The
-  most recent commit of the `fork` branch before the 0.3.5 publication (2025-08-19 16:57 UTC) is
-  `ae87fc2ecc830593dc0cd62a6242cdf73c68b357` (2025-08-18). That is the *probable* source, **not confirmed**. Before
-  any public deployment, one of the following is required: confirm the commit with the maintainer, or rebuild the WASM
-  from a pinned commit and publish (or archive) that exact source with the app.
+- eSpeak NG <https://github.com/espeak-ng/espeak-ng>, official commit `21ac2203a0b22f3816e21932feff8ae9c12eb78a`
+  (2024-09-23), with the Emscripten port of the Echogarden fork (<https://github.com/echogarden-project/espeak-ng>,
+  commit `9a550bef455f03b459f51796e3482833aab7fbc0`). **Compiled by this project** (emsdk 6.0.3) since stage 4.1;
+  the npm package `@echogarden/espeak-ng-emscripten`, whose exact source could not be proven, is no longer used.
+- Bundled files: `vendor/espeak-ng/dist/espeak-ng.js` (WASM embedded) and `espeak-ng.data` (phoneme data and
+  dictionaries). Used only to phonemize Brazilian Portuguese for Kokoro, in a Web Worker.
+- Licenses: GPL-3.0-or-later (`COPYING`). Bundled components also use BSD-2-Clause (`COPYING.BSD2`), Apache-2.0
+  (`COPYING.APACHE`) and the Unicode data license (`COPYING.UCD`). All four texts are in `vendor/espeak-ng/licenses/`
+  and are served by the app at `/licenses/espeak-ng/`.
+- **Corresponding Source (GPL-3.0 §6):** provided in full in `vendor/espeak-ng/`:
+  - the official source archive (`git archive`, unmodified);
+  - the only patch applied (the Emscripten port);
+  - the build script, the toolchain versions and the SHA-256 of every file.
+
+  The deployed app serves the same files from the same place as the binary, at `/licenses/espeak-ng/source/`
+  (§6(d)). Provenance and verification are in [`vendor/espeak-ng/README.md`](vendor/espeak-ng/README.md):
+  Portuguese/English data are byte-identical to the previous npm build, and the IPA output is identical on a
+  1,330-sentence corpus.
 
 ### npm dependencies (production tree)
 
@@ -85,18 +91,24 @@ from pinned revisions, checks their SHA-256 and keeps them in the Cache Storage.
 - ONNX export: **KevinAHM**, `KevinAHM/pocket-tts-onnx`, <https://huggingface.co/KevinAHM/pocket-tts-onnx>, revision
   `58a6d00cf13d239b6748cb0769f35c580a8f606c`, folder `onnx/portuguese/`. The card states "Models: CC BY 4.0
   (inherited); Code: Apache 2.0", and `onnx/LICENSE` is the CC BY 4.0 text. The repository is not gated.
-- Voice states: `kyutai/pocket-tts-without-voice-cloning`, revision `e041936c75475d350b405bc870bcf7c22da4e9e6`,
-  `embeddings/<voice>.safetensors`, CC BY 4.0, not gated.
-- Voices used and the recordings they come from (per <https://huggingface.co/kyutai/tts-voices>):
+- Kyutai's official distribution without voice cloning, `kyutai/pocket-tts-without-voice-cloning`, revision
+  `e041936c75475d350b405bc870bcf7c22da4e9e6` (CC BY 4.0, not gated):
+  - It publishes the same Portuguese weights the ONNX export was made from: `languages/portuguese/model.safetensors`,
+    SHA-256 `169e79c7…`. The tokenizer is identical in both repositories (SHA-256 `3aa51309…`).
+  - It is the licensing reference used here: Kyutai itself distributes these weights openly under CC BY 4.0.
+  - The app downloads the voice states from this repository: `languages/portuguese/embeddings/<voice>.safetensors`.
+- Voices used and the recordings they come from. The voice ↔ recording mapping is from the official Pocket TTS code
+  (`kyutai-labs/pocket-tts` commit `046e5cbb`, `pocket_tts/utils/utils.py`). Licenses are from the `kyutai/tts-voices`
+  README, revision `323332d33f997de8394f24a193e1a76df720e01a`:
 
 | Voice | Source | License |
 |---|---|---|
-| alba | alba-mackenna | CC BY 4.0 |
-| azelma | VCTK, speaker p303 | CC BY 4.0 |
-| eponine | VCTK, speaker p262 | CC BY 4.0 |
-| george | VCTK, speaker p315 | CC BY 4.0 |
-| javert | voice-donations ("Butter") | CC0 1.0 |
-| peter_yearsley | voice-zero (LibriVox reader) | CC0 1.0 |
+| alba | `alba-mackenna/casual.wav`, voice actor Alba MacKenna | CC BY 4.0 |
+| azelma | `vctk/p303_023` (VCTK speaker p303) | CC BY 4.0 |
+| eponine | `vctk/p262_023` (VCTK speaker p262) | CC BY 4.0 |
+| george | `vctk/p315_023` (VCTK speaker p315) | CC BY 4.0 |
+| javert | `voice-donations/Butter.wav` (Unmute Voice Donation Project) | CC0 1.0 |
+| peter_yearsley | `voice-zero/peter_yearsley.wav` (Voice-Zero, LibriVox reader) | CC0 1.0 |
 
   VCTK: CSTR VCTK Corpus, University of Edinburgh, Centre for Speech Technology Research,
   <https://datashare.ed.ac.uk/handle/10283/3443>, CC BY 4.0.
@@ -104,28 +116,41 @@ from pinned revisions, checks their SHA-256 and keeps them in the Cache Storage.
   axis of `flow_lm_main` is rewritten as dynamic; `src/lib/pocket/onnxPatch.ts`); the input text is normalized
   (numbers spelled out in Portuguese, punctuation rules, chunking; `src/lib/pocket/text.ts`). The files themselves are
   downloaded unmodified.
-- **Use restrictions on the model card.** Kyutai's card for Pocket TTS includes a "prohibited use" notice: no voice
-  impersonation or cloning without consent, no misinformation, no presenting generated audio as genuine recordings, no
-  unlawful or harmful content. How it applies:
-  - The notice appears as an access prompt (`extra_gated_prompt`) of the gated repository `kyutai/pocket-tts`, which
-    this app does **not** use. The repositories used are not gated and carry only CC BY 4.0. Whether the notice also
-    binds users of the ungated CC BY 4.0 copies is a legal question this audit does not settle.
-  - The app's behaviour is in line with the notice regardless: no voice cloning, only voices with documented
-    permissive licenses (voices with non-commercial or undocumented licenses are excluded), and the interface states
-    that the narration is synthesized.
+- **"Prohibited use" notice (verified at the pinned revisions).** Kyutai's text is reproduced on the card of the
+  gated repository and also, in full, in the README of both repositories this app uses:
+  - `kyutai/pocket-tts-without-voice-cloning@e041936c` (in the README body, and as `extra_gated_prompt` metadata
+    although the repository is not gated);
+  - `KevinAHM/pocket-tts-onnx@58a6d00c` (in a "Prohibited Use" section).
+
+  It forbids voice impersonation or cloning without consent, misinformation, presenting generated content as genuine
+  recordings of real people or events, and unlawful or harmful content.
+
+  Stage 4 said the notice was only on the gated repository; that was wrong and is corrected here.
+  - How this project complies:
+    - The app has no voice cloning.
+    - It uses only six voices with documented CC BY 4.0/CC0 licenses.
+    - It labels the narration as synthesized.
+    - When Pocket TTS is selected, it shows the credits and a short responsible-use note.
+  - Relation to the project license: the notice concerns use of the model. The weights are neither in this repository
+    nor in the build; each user's browser downloads them from Hugging Face. So the notice does not add terms to the
+    GPL-licensed code. No technical incompatibility was found, but whether the notice is binding next to CC BY 4.0 is
+    a legal question this audit does not settle.
 - **Not used:** `kyutai/pocket-tts` (gated); the files of the Space `KevinAHM/pocket-tts-web` (its `ONNX-LICENSE` is
   CC BY-NC 4.0, in conflict with the model card); the voices rafael (undocumented license, identifiable real person),
   cosette and jean (CC BY-NC).
 
 ---
 
-## 3. License compatibility notes (to be confirmed by the owner)
+## 3. License compatibility notes
 
 These notes give sources; they are not legal advice.
 
-- **eSpeak NG (GPL-3.0) in the bundle.** Distributing the built app (a public deployment serves the JS/WASM to every
-  visitor) distributes eSpeak NG, so the bundle as a whole must be distributable under GPL-3.0 terms, including the
-  Corresponding Source of eSpeak NG (see section 1). This is the reason GPL-3.0-or-later is recommended for the project.
+- **eSpeak NG (GPL-3.0-or-later) in the bundle.** A public deployment serves the JS/WASM to every visitor, which
+  distributes eSpeak NG. The bundle as a whole is therefore distributed under GPL-3.0-or-later, the project license,
+  and eSpeak NG's Corresponding Source ships with it (section 1).
+- **The app's own Corresponding Source.** The minified build is object code. A public deployment must also offer
+  this project's source, for example through a link to the public repository at the deployed commit. To be done at
+  publication (stage 5).
 - **Permissive dependencies with GPL-3.0.** MIT, ISC, BSD-2/3-Clause, Zlib and Apache-2.0 are listed by the FSF as
   GPL-3.0-compatible (<https://www.gnu.org/licenses/license-list.html>). jszip is dual-licensed and also offers
   GPL-3.0-or-later.

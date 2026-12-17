@@ -5,8 +5,7 @@
 Aplicativo web gratuito e de código aberto que narra livros EPUB sem DRM com síntese de voz, inteiramente no navegador.
 Sem conta, sem servidor, sem APIs pagas: o livro não sai do seu aparelho. O português brasileiro é o idioma prioritário.
 
-> **Situação:** MVP, ainda não publicado. A licença do projeto está **pendente de confirmação** (recomenda-se
-> GPL-3.0-or-later, porque o app empacota o eSpeak NG, que é GPL-3.0). Veja [Licença](#licença).
+> **Situação:** MVP, ainda não publicado. Licenciado sob a **GPL-3.0-or-later** (veja [Licença](#licença)).
 
 ## Funcionalidades
 
@@ -19,7 +18,7 @@ Sem conta, sem servidor, sem APIs pagas: o livro não sai do seu aparelho. O por
 
 | Motor | O que é | Download no primeiro uso | Observações |
 |---|---|---|---|
-| **Kokoro-82M** (padrão) | Voz neural local (ONNX Runtime Web, WASM ou WebGPU) | ~88 MB (CPU) ou ~310 MB (GPU) + ~0,5 MB por voz | Vozes `pf_dora`, `pm_alex`, `pm_santa`. Fonemas do português pelo eSpeak NG (empacotado). |
+| **Kokoro-82M** (padrão) | Voz neural local (ONNX Runtime Web, WASM ou WebGPU) | ~88 MB (CPU) ou ~310 MB (GPU) + ~0,5 MB por voz | Vozes `pf_dora`, `pm_alex`, `pm_santa`. Fonemas do português pelo eSpeak NG (empacotado, compilado do fonte em `vendor/espeak-ng/`). |
 | **Pocket TTS** (experimental) | Modelo português da Kyutai, ONNX int8, local | ~125 MB + ~6 MB por voz | Seis vozes com licença permissiva. As vozes vêm de falantes de inglês (sotaque). Não é o padrão. |
 | **Voz do navegador** (alternativa) | Web Speech API | nenhum | Vozes do sistema/navegador; algumas usam serviços online do fornecedor. Retomada e ±15 s são aproximados (por frase). |
 
@@ -93,8 +92,13 @@ devem passar, nunca versionar livros EPUB (só as fixtures sintéticas) e o text
 
 ## Licença
 
-- **Este projeto:** licença pendente de confirmação do responsável (recomendada GPL-3.0-or-later).
+- **Este projeto:** [GNU General Public License v3.0 ou posterior](LICENSE) (`GPL-3.0-or-later`).
 - **Software e modelos de terceiros:** veja [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), também com link no app.
+  Cada componente mantém sua própria licença.
+- **eSpeak NG:** o build WebAssembly é compilado por este projeto. O código-fonte correspondente completo (arquivo
+  oficial do fonte, patch, script de build, ferramentas e checksums) está em
+  [vendor/espeak-ng/](vendor/espeak-ng/README.md) e o app o serve em `/licenses/espeak-ng/`. Para recompilar, veja
+  `vendor/espeak-ng/build.sh`.
 
 ## Créditos
 
@@ -104,7 +108,7 @@ devem passar, nunca versionar livros EPUB (só as fixtures sintéticas) e o text
   [KevinAHM](https://huggingface.co/KevinAHM/pocket-tts-onnx); vozes do corpus VCTK (Universidade de Edimburgo,
   CC BY 4.0), de Alba MacKenna (CC BY 4.0) e dos acervos voice-donations e voice-zero (CC0). Este app altera os grafos
   ONNX em memória (cache KV dinâmico) e normaliza o texto de entrada.
-- [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0), build Emscripten de
-  [echogarden](https://github.com/echogarden-project/espeak-ng-emscripten).
+- [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later), com o porte Emscripten do
+  [fork Echogarden](https://github.com/echogarden-project/espeak-ng).
 - [ONNX Runtime Web](https://onnxruntime.ai/), [EPUB.js](https://github.com/futurepress/epub.js),
   [React](https://react.dev/), [idb](https://github.com/jakearchibald/idb).

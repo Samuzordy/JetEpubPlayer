@@ -1,0 +1,13 @@
+{
+  "LICENSE.txt": "LICENSE",
+  "THIRD_PARTY_LICENSES.md": "THIRD_PARTY_LICENSES.md",
+  "licenses/espeak-ng/COPYING": "vendor/espeak-ng/licenses/COPYING",
+  "licenses/espeak-ng/COPYING.APACHE": "vendor/espeak-ng/licenses/COPYING.APACHE",
+  "licenses/espeak-ng/COPYING.BSD2": "vendor/espeak-ng/licenses/COPYING.BSD2",
+  "licenses/espeak-ng/COPYING.UCD": "vendor/espeak-ng/licenses/COPYING.UCD",
+  "licenses/espeak-ng/README.md": "vendor/espeak-ng/README.md",
+  "licenses/espeak-ng/build.sh": "vendor/espeak-ng/build.sh",
+  "licenses/espeak-ng/source/espeak-ng-21ac2203a0b22f3816e21932feff8ae9c12eb78a.tar.gz": "vendor/espeak-ng/source/espeak-ng-21ac2203a0b22f3816e21932feff8ae9c12eb78a.tar.gz",
+  "licenses/espeak-ng/source/jetepub-espeak-ng-21ac2203.patch": "vendor/espeak-ng/source/jetepub-espeak-ng-21ac2203.patch",
+  "licenses/espeak-ng/source/echogarden-fork-9a550bef455f.patch": "vendor/espeak-ng/source/echogarden-fork-9a550bef455f.patch"
+}

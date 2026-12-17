@@ -1,5 +1,7 @@
 node_modules
 dist
+# Binário do espeak-ng compilado pelo projeto (fonte em vendor/espeak-ng/source): versionado
+!vendor/espeak-ng/dist/
 dist-ssr
 *.local
 coverage
