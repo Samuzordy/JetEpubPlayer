@@ -24,6 +24,8 @@ export type NarratorSettings = { voiceId?: string; lang?: string; rate: number; 
 export type PositionInfo = {
   /** Segundos (a 1x) dentro do trecho atual; 0 se o motor não informa posição. */
   segmentOffset: number;
+  /** Duração (real ou estimada) do trecho atual, a 1x. */
+  segmentDuration: number;
   chapterElapsed: number;
   chapterDuration: number;
   bookElapsed: number;
@@ -272,6 +274,7 @@ export class Narrator {
     const progress = this.timeline.charProgress(c, s);
     return {
       segmentOffset: offset,
+      segmentDuration: this.timeline.duration(c, s),
       chapterElapsed: this.timeline.elapsedInChapter(c, s, offset),
       chapterDuration: this.timeline.chapterDuration(c),
       bookElapsed: this.timeline.elapsedInBook(c, s, offset),

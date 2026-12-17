@@ -4,6 +4,132 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 3 — Biblioteca pessoal e persistência (2026-12-17)
+
+**Status:** implementada. Testes automatizados e verificação em navegador real automatizado (Chrome desktop headless,
+viewport 390×844) executados. **Pendente:** validação manual do responsável (desktop e iPhone). **Nada foi publicado.**
+Base: commit `b7e1e45` (Etapa 2.2 aprovada; Pocket TTS aprovado como motor experimental). Os 165 testes anteriores
+foram preservados sem alteração. Os três motores continuam disponíveis; Kokoro é o padrão, Pocket TTS é o experimental
+e Web Speech é o fallback. O código dos motores e as otimizações de fluidez das Etapas 2.1/2.2 não foram tocados.
+
+### O que foi implementado
+| Requisito | Implementação |
+|---|---|
+| Armazenamento local dos EPUBs | IndexedDB `epub-player` v1: `books` (metadados e capa), `files` (bytes do EPUB, gravados na mesma transação do livro), `positions`, `meta`. Listar não carrega os EPUBs. |
+| Duplicatas | id = SHA-256 do arquivo (`crypto.subtle`; fora de contexto seguro, implementação própria com o mesmo resultado). Reimportar o mesmo arquivo abre a cópia guardada, com o progresso, e avisa. |
+| Listagem | Capa, título, autor, barra de progresso (%), "✓ Concluído", data da última leitura ou da importação. |
+| Abrir sem novo upload | "Abrir" na lista. Abrir confere o SHA-256 dos bytes guardados (integridade). |
+| Ordenação | Última leitura, título e autor (`Intl.Collator` pt-BR: acentos, caixa e números; sem autor vai para o fim). A escolha fica nas preferências. |
+| Exclusão | "Remover" → confirmação na própria linha ("Remover livro e progresso?" Remover/Cancelar). Remove livro, arquivo, posição e a referência de último livro numa transação. |
+| Continuar ouvindo | Cartão no topo da biblioteca com o último livro aberto. Abre no player, na posição salva, **sem tocar**. |
+| Concluído | Ao chegar ao fim do livro: progresso 100% e `finished`. O indicador permanece se o livro for ouvido de novo. Livro concluído reabre do início. |
+
+**Salvo automaticamente:** livro atual (`lastBookId`), capítulo (+ `href`), frase da base (índice + impressão digital +
+deslocamento em caracteres), posição no áudio (motores neurais), progresso, data da última leitura, motor (na posição e
+nas preferências), voz de cada motor, velocidade, volume e ordenação (preferências no localStorage).
+
+### Decisões técnicas
+1. **Posição independente da segmentação** (`src/lib/text/position.ts`).
+   - A unidade estável é a frase da segmentação base, nunca o bloco do Kokoro (240 caracteres) ou do Pocket (160).
+   - Dentro de um bloco, a frase narrada é estimada pela fração do áudio já tocada (proporcional aos caracteres).
+   - Ao reabrir, a frase é reencontrada em cascata: índice + impressão digital (FNV-1a do texto normalizado) → impressão digital mais próxima → deslocamento em caracteres. O capítulo é confirmado pelo `href`.
+   - Isso cobre mudanças do `Intl.Segmenter` entre navegadores e futuras mudanças de `SEGMENTER_VERSION`, sem perder a posição.
+   - A posição no áudio (`audioOffset`) só é reaplicada no mesmo motor, na mesma unidade e com a frase exata; nos outros casos, a retomada começa na unidade que contém a frase.
+2. **Troca de motor na sessão** usa a mesma conversão, com uma **âncora**: trocar de motor várias vezes sem ouvir não recua para o início dos blocos maiores. Antes, Web Speech → Kokoro → Web Speech voltava até ~2 frases (comportamento herdado do `mapUnitIndex`, encontrado no teste em navegador).
+3. **Salvamento sem interferir na narração** (`PositionSaver`, `ReadingSession`).
+   - Agrupado: no máximo uma gravação a cada 3 s, só da posição mais recente, nunca duas simultâneas.
+   - Imediato ao pausar, parar, chegar ao fim, trocar de livro, ir à biblioteca, ocultar a aba e em `pagehide`. A cada 15 s enquanto toca, para guardar a posição no áudio.
+   - Abrir um livro não conta como leitura: nada é gravado até tocar ou mudar a posição (não altera a ordenação por última leitura).
+   - Custo medido (Node, livro sintético de 24 mil frases): **~39 µs** para montar a posição; a gravação é um registro de ~300 bytes numa transação assíncrona do IndexedDB. A lógica fica fora do React (sem renderizações extras).
+4. **Falhas** (`StorageError`: `unavailable`, `quota`, `corrupt`, `unknown`).
+   - Sem IndexedDB (navegação privada restrita, navegador antigo): o livro abre e toca, com aviso de que não será salvo.
+   - Quota excedida ao importar: o livro abre, com aviso "não foi salvo". Ao salvar o progresso: aviso discreto no player, a narração continua e a próxima gravação tenta de novo.
+   - **Defeito encontrado pelos testes e corrigido:** uma exceção síncrona em `put` deixava a transação seguir e gravava o livro sem o arquivo. Agora a transação é abortada em qualquer falha.
+   - Registros inválidos ou de versões antigas são ignorados (validação de tipo campo a campo) e contados na interface.
+   - O esquema tem versão (`DB_VERSION`) e fecha a conexão se outra aba pedir migração.
+5. **Armazenamento persistente:** `navigator.storage.persist()` é pedido após a primeira importação (gesto do usuário). A biblioteca mostra se foi concedido e o espaço usado pelo site (inclui os modelos em cache).
+6. **Sem áudio armazenado.** Os modelos continuam na Cache Storage de cada motor, sem mudança. Nada de sincronização.
+7. **Preferências** (localStorage `epub-player:preferences:v1`): validadas campo a campo (vozes só da lista permitida, D04; velocidade só dos valores oferecidos, D05). A voz do navegador salva que não existir no aparelho vira "Automática", sem apagar a preferência. Se o motor salvo não estiver disponível, volta ao Kokoro ou à voz do navegador.
+8. **Interface:** abas "Minha biblioteca" e "Player"; a biblioteca é a tela inicial. Com um livro aberto, a biblioteca mostra um mini-controle de play/pausa (a narração continua ao navegar). Ao reabrir: "Continuando de onde você parou. Toque em Play para ouvir." Os atalhos de teclado valem só no player. Sem dependências visuais novas; só CSS próprio.
+9. **Dependências novas:** `idb` 8.0.4 (ISC, ~1 kB, runtime) e `fake-indexeddb` 6.2.9 (Apache-2.0, só testes).
+
+### Arquivos
+- **Novos:**
+  - `src/lib/storage/`: `library.ts` (IndexedDB, validação, ordenação), `errors.ts`, `hash.ts`, `preferences.ts`, `persistence.ts`, `positionSaver.ts`;
+  - `src/lib/text/position.ts`;
+  - `src/lib/player/book.ts` (livro preparado, conversão e retomada), `src/lib/player/readingSession.ts`;
+  - `src/lib/speech/engines.ts` (tipo `EngineKind`);
+  - `src/hooks/useLibrary.ts`, `src/components/LibraryView.tsx`;
+  - testes: `hash.test.ts`, `position.test.ts`, `library.test.ts`, `preferences.test.ts`, `positionSaver.test.ts`, `book.test.ts`, `resume.test.ts`, e o dublê `src/test/fakeEngine.ts`.
+- **Alterados:**
+  - `src/App.tsx` (duas áreas, abrir/importar/remover, persistência, preferências, âncora na troca de motor);
+  - `src/lib/speech/Narrator.ts` (só acrescenta `segmentDuration` em `getPosition()`);
+  - `src/styles.css`;
+  - `package.json`/`package-lock.json`;
+  - `CLAUDE.md` (§3, §6, §7, §9, §10).
+
+### Testes
+- **Automatizados:** `npm run test` → 23 arquivos, **222 testes**, todos passando (165 anteriores, inalterados, + 57 novos):
+  - armazenamento e recuperação byte a byte, listagem sem os arquivos, fechar/reabrir o banco (recarregar);
+  - duplicatas (mesmo hash não duplica; arquivo ausente é reposto);
+  - exclusão completa, inclusive do último livro; salvamento atrasado após a remoção não recria posição;
+  - integridade: arquivo alterado detectado pelo hash, registros e posições inválidos ignorados, posição inválida recusada;
+  - falhas no IndexedDB: ausente, erro ao abrir (com nova tentativa), quota ao salvar livro (sem livro pela metade) e progresso, classificação de erros;
+  - preferências: ida e volta, valores inválidos, JSON corrompido, storage ausente ou que lança exceção; armazenamento persistente;
+  - salvamento agrupado: 49 atualizações em rajada → 1 gravação, `flush`, nunca em paralelo, erro e nova tentativa, `dispose`;
+  - SHA-256 próprio igual ao `node:crypto` em bordas de bloco e 100 kB;
+  - posição: impressão digital, segmentação diferente, texto alterado, capítulo reordenado, limites, progresso, frase dentro do bloco;
+  - troca entre os três motores com a fixture real (todos os pares, ida e volta; âncora; frase dentro do bloco);
+  - retomada após recarregamento com IndexedDB e `Narrator`: mesma frase, estado "Pronto" e **nenhuma fala iniciada**; offset do áudio no mesmo motor; Kokoro → voz do navegador → Pocket; abrir sem ouvir não grava; fim → concluído e reabre do início; falha ao salvar não interrompe a narração.
+- `npm run lint` limpo. `npm run build` ok (aviso do espeak-ng já existente).
+- **Navegador real automatizado** (Chrome desktop headless + Playwright, `vite preview`, perfil novo; script no scratchpad, fora do projeto): **24/24 verificações, em duas execuções**:
+  - biblioteca vazia; importar → player sem tocar;
+  - preferências (voz do navegador, 1,5x, 40%); mudar capítulo e trecho; Play/Pausa reais com Web Speech;
+  - lista com capa, autor e 93%; "Continuar ouvindo";
+  - **recarregar** → mesmo capítulo e trecho, "Pronto", motor, velocidade e volume restaurados, aviso de retomada;
+  - troca Kokoro/Pocket/voz do navegador mantendo a frase;
+  - reimportar não duplica; arquivo corrompido não é salvo; ordenação; aviso de limpeza de dados;
+  - banco `epub-player@1` criado;
+  - remover pede confirmação, cancelar mantém, remover persiste após recarregar;
+  - **0 erros no console**.
+  - Layout conferido em captura de 390×844.
+- **Não verificado em navegador real:** reprodução com Kokoro/Pocket durante o salvamento (o perfil limpo exigiria baixar os modelos). A fluidez está garantida por construção e pela medição de custo acima, mas a escuta fica para a validação manual.
+- **Manuais:** nenhum realizado nesta etapa.
+
+### Limitações
+- Os dados ficam só neste navegador e aparelho. Limpar os dados do site apaga biblioteca e progresso, mesmo com armazenamento persistente. O Safari pode apagar dados de sites não usados por 7 dias (ITP), exceto em app instalado na tela inicial (PWA, fora do MVP). **Não testado no iPhone.**
+- As capas são guardadas no tamanho original (até 5 MB, limite da Etapa 2) e todas carregam ao listar. Para bibliotecas grandes, convém gerar miniaturas.
+- Cada livro ocupa o tamanho do EPUB (até 100 MB pelo limite de validação). A quota depende do navegador.
+- Dentro de um bloco do Kokoro/Pocket, a frase salva é estimada pela proporção de caracteres; a retomada em outro motor começa na unidade que contém essa frase.
+- Trocar de motor depois de ouvir parte de um bloco usa a posição estimada no áudio (pode recuar ou avançar uma frase).
+- A posição é salva na troca de trecho, a cada 15 s e ao pausar ou ocultar a aba. Se o navegador for encerrado à força, perdem-se no máximo ~15 s.
+- `pagehide`/`visibilitychange` no iOS são o melhor esforço; não verificado.
+
+### Pendências mantidas (antes da publicação, Etapa 5)
+- **Segurança:** `@xmldom/xmldom` ≤ 0.8.14 (alta, via `epubjs`) continua no `npm audit --omit=dev`. Mesma análise das etapas anteriores: não é acionado no navegador. Resolver antes da publicação.
+- **Licença:** GPL-3.0-or-later recomendada (espeak-ng), **pendente de confirmação explícita**. Obrigações CC BY 4.0 do Pocket TTS e `THIRD_PARTY_LICENSES` pendentes. `idb` (ISC) é compatível.
+- **iPhone/Safari:** nada desta etapa nem das anteriores foi testado em aparelho real (IndexedDB com ArrayBuffer, quota, persistência, ITP, desempenho dos motores).
+- **Segundo plano/tela bloqueada:** sem mudança; continua não garantido.
+
+### Como reproduzir
+```
+npm install
+npm run test && npm run lint && npm run build
+npm run preview        # http://localhost:4173
+npm run dev:https      # iPhone na mesma rede (certificado autoassinado)
+```
+
+### Validação manual sugerida
+1. **Importar e retomar:** importe um EPUB → toque em Play, ouça alguns trechos com o Kokoro e pause no meio de um trecho → recarregue a página (F5) → "Continuar" → deve estar no mesmo trecho, "Pronto", sem tocar. Play deve retomar do mesmo ponto do áudio.
+2. **Fechar o navegador:** repita o passo 1 fechando o navegador inteiro e reabrindo.
+3. **Troca de motor:** troque entre Kokoro, Pocket TTS e voz do navegador, parado e tocando. A frase deve se manter. Recarregue com outro motor selecionado: deve retomar na mesma frase.
+4. **Preferências:** mude a voz de cada motor, a velocidade e o volume → recarregue → devem estar como deixou.
+5. **Biblioteca:** importe 2–3 livros; confira capa, autor e progresso; teste as três ordenações. Reimporte um livro (deve avisar e não duplicar). Remova um livro (deve pedir confirmação). Ouça um livro curto até o fim: deve aparecer "✓ Concluído".
+6. **Fluidez:** ouça alguns minutos com o Kokoro a 1x e a 2x e com o Pocket: não deve haver pausas novas em relação à Etapa 2.2.
+7. **iPhone (Safari):** passos 1, 4 e 5; também bloqueie a tela durante a narração, volte e confira a posição.
+
+---
+
 ## Etapa 2.2 — Integração do Pocket TTS (2026-12-16)
 
 **Status:** implementado como **terceiro motor, experimental e não padrão** (D09). Testes automatizados e medições

@@ -36,7 +36,7 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
   - Os dois motores neurais compartilham `NeuralEngine` (`src/lib/neural/`), o protocolo do worker, a Cache Storage (`fetchCached`) e um único elemento `<audio>` (`src/lib/audio/mediaElementOutput.ts`). Só um modelo neural fica carregado por vez: selecionar um motor encerra o worker do outro.
   - Não usar chaves, serviços externos de TTS, endpoints não oficiais nem backend. O texto do livro nunca sai do navegador.
 - Isolamento de origem (COOP/COEP) em dev, preview e `vercel.json`, necessário para WASM multithread.
-- IndexedDB (por exemplo, com `idb`) para livros e progresso; localStorage apenas para preferências leves.
+- IndexedDB (com `idb`) para livros e progresso (`src/lib/storage/`, detalhes em §6); localStorage apenas para preferências leves (motor, voz de cada motor, velocidade, volume, ordenação da biblioteca). Áudio gerado nunca é guardado; os modelos ficam na Cache Storage dos motores.
 - Vitest para lógica pura; testes de interface quando úteis. npm e Git.
 - Hospedagem estática na Vercel. Sem servidor, autenticação ou sincronização em nuvem no MVP.
 - Validar versões compatíveis das dependências no ambiente; manter lockfile versionado.
@@ -101,32 +101,38 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 - **Limitações:** modelo v2 (a Kyutai já publicou v3.3/v4 em português, sem export ONNX aberto e sem login); vozes vêm de falantes de inglês (sotaque); a Kyutai não diz se o português é pt-BR ou pt-PT; não testado em iPhone; a 2x a carga fica perto do limite neste PC.
 
 ## 6. Modelo local de dados
+Banco IndexedDB `epub-player`, versão de esquema `DB_VERSION = 1` (`src/lib/storage/library.ts`; ao mudar stores, incrementar e migrar em `upgrade`). Stores:
 ```ts
+// books (keyPath id): metadados e capa; listar a biblioteca não carrega os EPUBs
 type BookRecord = {
-  id: string; // hash SHA-256 do arquivo, quando disponível
-  title: string;
-  author?: string;
-  language?: string;
-  epub: Blob;
-  cover?: Blob;
+  id: string; // SHA-256 (hex) dos bytes do arquivo: deduplicação e verificação de integridade
+  title: string; author?: string; language?: string;
+  fileName: string; size: number;
+  cover?: { data: ArrayBuffer; type: string };
   importedAt: number;
 };
+// files (keyPath id): { id, data: ArrayBuffer } — o EPUB, gravado na mesma transação do livro
+// positions (keyPath bookId):
 type ReadingPosition = {
   bookId: string;
-  chapterIndex: number;
-  segmentIndex: number;
-  updatedAt: number;
+  chapterIndex: number; chapterHref?: string;
+  sentenceIndex: number;   // frase da segmentação base (nunca o bloco do Kokoro/Pocket)
+  sentenceKey?: string;    // impressão digital FNV-1a do texto da frase (não guarda o texto)
+  charOffset: number;      // caracteres do início do capítulo até a frase
+  segmenterVersion: number;
+  audioOffset?: number; unitFirstSentence?: number; // posição no áudio (motores neurais), só reaplicada no mesmo motor e unidade
+  engine?: 'kokoro' | 'pocket' | 'webspeech';
+  progress: number; finished: boolean; updatedAt: number; // updatedAt = última leitura
 };
-type Preferences = {
-  rate: number;
-  volume: number;
-  voiceURI?: string;
-};
+// meta (keyPath key): { key: 'lastBookId', value }
 ```
-`segmentIndex` é o índice da frase da segmentação base (não o bloco do Kokoro), para sobreviver à troca de motor e a mudanças no tamanho dos blocos. Definir versão do esquema IndexedDB e tratamento de quota/erros. Derivar capítulos/segmentos de forma determinística ao reabrir o arquivo. Caso o algoritmo de segmentação mude, versionar a posição ou fornecer fallback seguro. Não afirmar que os arquivos estarão disponíveis em outro navegador/dispositivo. Limpar dados do navegador pode apagar biblioteca e progresso.
+- **Posição estável** (`src/lib/text/position.ts`, `src/lib/player/book.ts`): ao reabrir, a frase é reencontrada por índice + impressão digital, depois pela impressão digital mais próxima, depois por `charOffset`; o capítulo é confirmado pelo `href`. Funciona com outra segmentação (outro navegador/`Intl.Segmenter`, mudança de algoritmo) e entre os três motores. Livro concluído reabre do início. Reabrir nunca inicia a reprodução.
+- **Salvamento** (`ReadingSession` + `PositionSaver`): só depois de ouvir ou mudar a posição (abrir não conta como leitura); agrupado (≤ 1 gravação a cada 3 s, sem gravações simultâneas); imediato ao pausar/parar/fim, trocar de livro, ir à biblioteca, aba oculta e `pagehide`; a cada 15 s enquanto toca (posição no áudio).
+- **Erros**: `StorageError` (`unavailable`, `quota`, `corrupt`, `unknown`), com transação abortada em falha (nada fica pela metade). Sem IndexedDB, o livro abre e toca, mas não é salvo (aviso). Registros inválidos são ignorados. Abrir confere o SHA-256 dos bytes guardados.
+- Armazenamento persistente é pedido (`navigator.storage.persist`) após importar. Não afirmar que os arquivos estarão disponíveis em outro navegador/dispositivo. Limpar dados do navegador apaga biblioteca e progresso (avisado na interface).
 
 ## 7. Interface
-Tela única, sem estética elaborada: botão importar, biblioteca local, título/autor/capa, seletor de capítulo, trecho atual, progresso, anterior/play-pause/próximo, velocidade, volume e voz. Layout mobile-first. Exibir indicação de que a narração é sintetizada, mensagens de erro e aviso sobre tela bloqueada no iOS. Acessibilidade: foco visível, controles rotulados, teclado, contraste e botões com área de toque adequada.
+Duas áreas (Etapa 3), alternadas por abas: **Minha biblioteca** (importar, "Continuar ouvindo" o último livro, ordenação por última leitura/título/autor, lista com capa, título, autor, progresso, indicador de concluído, abrir e remover com confirmação, aviso de armazenamento) e **Player** (com mini-controle de play/pausa visível na biblioteca). Sem estética elaborada: título/autor/capa, seletor de capítulo, trecho atual, progresso, anterior/play-pause/próximo, velocidade, volume e voz. Layout mobile-first. Exibir indicação de que a narração é sintetizada, mensagens de erro e aviso sobre tela bloqueada no iOS. Acessibilidade: foco visível, controles rotulados, teclado, contraste e botões com área de toque adequada.
 
 ## 8. Segurança, privacidade e direitos autorais
 - EPUB é conteúdo não confiável: não executar scripts, não inserir HTML bruto com `dangerouslySetInnerHTML`, não renderizar iframes de conteúdo ativo; extrair somente texto com parser inerte e excluir elementos script/style e conteúdo irrelevante.
@@ -147,7 +153,8 @@ src/
   lib/kokoro/        # Kokoro-82M (worker, fonemização)
   lib/pocket/        # Pocket TTS (worker, tokenizador, texto, cache dinâmico)
   lib/audio/         # elemento <audio> compartilhado, corte de silêncio
-  lib/storage/       # IndexedDB
+  lib/player/        # livro preparado, conversão/retomada de posição, sessão de leitura, Media Session
+  lib/storage/       # IndexedDB (biblioteca), hash, preferências, salvamento agrupado, armazenamento persistente
   lib/text/          # segmentação e progresso
   types/
   App.tsx
@@ -163,7 +170,7 @@ A estrutura pode ser ajustada se necessário; evitar abstrações desnecessária
 ## 10. Etapas de implementação
 1. **Spike técnico:** scaffold, EPUB fixture sintética, extração de dois capítulos, reprodução de alguns segmentos com Web Speech. Executar build. Solicitar ao usuário teste manual no desktop/iPhone assim que acessível. Se não houver áudio, diagnosticar antes de expandir.
 2. **Núcleo:** importação real, metadados, normalização, segmentação, player e máquina de estados. Testar navegação e eventos atrasados.
-3. **Persistência:** IndexedDB, biblioteca, deduplicação, recuperação de cursor, preferências e remoção.
+3. **Persistência:** IndexedDB, biblioteca, deduplicação, recuperação de cursor, preferências e remoção. *(Implementada em 2026-12-17; aguarda validação manual.)*
 4. **Interface e validação:** responsividade, acessibilidade, falhas de arquivo, vozes ausentes, reload, fim de capítulo/livro e troca rápida de controles.
 5. **Publicação:** README com instalação, uso, limitações, privacidade, contribuição e licença aprovada; .gitignore, lockfile, verificação de segredos, build limpo. Preparar instruções GitHub/Vercel; aguardar aprovação para publicar.
 

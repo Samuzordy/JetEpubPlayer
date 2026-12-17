@@ -17,6 +17,7 @@
   "dependencies": {
     "@echogarden/espeak-ng-emscripten": "^0.3.5",
     "epubjs": "^0.3.93",
+    "idb": "^8.0.4",
     "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -30,6 +31,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",
     "jsdom": "^29.1.1",
     "jszip": "^3.10.2",
