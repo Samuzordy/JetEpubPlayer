@@ -21,5 +21,7 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run lint
+      - run: npm run fixtures:fetch
       - run: npm run test
       - run: npm run build
+      - run: npm run check:release -- --require-commit

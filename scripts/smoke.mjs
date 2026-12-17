@@ -60,13 +60,20 @@ try {
   r.check('recarregar → mesmo trecho', (await currentText()) === saved, saved.slice(0, 40));
   r.check('preferências restauradas', /voz do navegador · 1,5x/.test(await page.locator('p.status').innerText()));
 
-  // ---- troca repetida entre os três motores (sem carregar modelos) ----
+  // ---- troca repetida entre os motores oferecidos (sem carregar modelos) ----
+  // Build público: Pocket TTS desligado (VITE_ENABLE_POCKET ausente); com VITE_ENABLE_POCKET=true, os três motores.
+  const pocketShown = (await page.getByLabel(/^Pocket TTS/).count()) > 0;
+  r.check(
+    pocketShown ? 'Pocket TTS oferecido (build com VITE_ENABLE_POCKET=true)' : 'Pocket TTS desligado no build público',
+    pocketShown === (process.env.VITE_ENABLE_POCKET === 'true'),
+  );
+  const labels = pocketShown ? [/^Kokoro/, /^Pocket TTS/] : [/^Kokoro/];
   const before = await b.probe();
   for (let i = 0; i < 30; i++) {
-    for (const label of [/^Kokoro/, /^Pocket TTS/]) await page.getByLabel(label).check();
+    for (const label of labels) await page.getByLabel(label).check();
     await page.getByLabel('Voz do navegador', { exact: true }).check();
   }
-  r.check('90 trocas de motor: mesma frase', (await currentText()) === saved);
+  r.check(`${30 * (labels.length + 1)} trocas de motor: mesma frase`, (await currentText()) === saved);
   const after = await b.probe();
   r.check('trocas não criam blob URLs', after.live === before.live, `vivas ${before.live} → ${after.live}`);
 

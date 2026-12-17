@@ -47,7 +47,8 @@ export const POCKET_FILES: Record<PocketGraph | 'tokenizer' | 'bundle', { file: 
   },
 };
 
-export const POCKET_MODEL_BYTES = Object.values(POCKET_FILES).reduce((a, f) => a + f.bytes, 0);
+// PURE: sem uso (build público, Pocket TTS desligado), a lista de arquivos sai do bundle.
+export const POCKET_MODEL_BYTES = /* @__PURE__ */ Object.values(POCKET_FILES).reduce((a, f) => a + f.bytes, 0);
 export const POCKET_VOICE_BYTES = 6_194_424;
 
 export const pocketFileUrl = (file: string) => `${MODEL_BASE}/${file}`;

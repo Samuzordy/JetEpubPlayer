@@ -23,13 +23,17 @@ distributed under the same license.
   without updating the source, the patch, the checksums in `README.md`/`build.sh` and comparing the Portuguese IPA
   output with the previous build.
 - **Kokoro phonemization** must keep `phonemize.test.ts` green; **Pocket TTS text handling** must keep `text.test.ts`,
-  `numbers.test.ts` and `sentencepiece.test.ts` green.
+  `numbers.test.ts` and `sentencepiece.test.ts` green (run `npm run fixtures:fetch` first, or the tokenizer tests are
+  skipped).
+- **Pocket TTS is disabled in the public release** (`src/lib/features.ts`) until Kyutai's terms are assessed. Do not
+  commit Kyutai files (models, voices, tokenizer) and do not enable it in production builds.
 
 ## Workflow
 
 ```sh
 npm ci
-npm run lint && npm run test && npm run build   # all must pass (CI runs the same)
+npm run fixtures:fetch                           # third-party test fixtures (not kept in Git)
+npm run lint && npm run test && npm run build   # all must pass (CI runs the same, plus check:release)
 npm run smoke                                    # optional, needs Google Chrome installed
 ```
 
@@ -39,6 +43,15 @@ npm run smoke                                    # optional, needs Google Chrome
 - For audio changes, state what was tested on real devices and what was only automated. Do not claim device
   compatibility without a real test.
 
+## Releases
+
+1. Update `version` in `package.json` (and `package-lock.json` with `npm install --package-lock-only`) and the
+   changelog section of `docs/PROGRESS.md`.
+2. Commit, push to `main` and wait for CI (lint, tests, build, `check:release`).
+3. Tag: `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`, then create the GitHub release from the tag.
+4. Deploy from the tagged, clean commit (see "Deploying to Vercel" in the README), so the footer links to it.
+
 ## Security issues
 
-Please do not open a public issue for a vulnerability. Contact the maintainer privately first.
+Please do not open a public issue for a vulnerability. Use GitHub's private vulnerability reporting on the repository
+(Security → Report a vulnerability) or contact the maintainer privately first.

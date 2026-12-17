@@ -1,9 +1,14 @@
 {
-  "name": "epub-voice-player",
+  "name": "jetepubplayer",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.9.0-beta",
   "license": "GPL-3.0-or-later",
-  "description": "Narração local de livros EPUB sem DRM no navegador (Kokoro, Pocket TTS, Web Speech).",
+  "description": "Narração local de livros EPUB sem DRM no navegador (Kokoro e voz do navegador; Pocket TTS experimental).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Samuzordy/JetEpubPlayer.git"
+  },
+  "homepage": "https://github.com/Samuzordy/JetEpubPlayer#readme",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,7 +21,9 @@
     "fixture": "node scripts/build-fixture.ts",
     "dev:https": "vite --host --mode https",
     "smoke": "node scripts/smoke.mjs",
-    "bench:narration": "node scripts/bench-narration.mjs"
+    "bench:narration": "node scripts/bench-narration.mjs",
+    "fixtures:fetch": "node scripts/fetch-test-fixtures.mjs",
+    "check:release": "node scripts/check-release.mjs"
   },
   "dependencies": {
     "epubjs": "^0.3.93",

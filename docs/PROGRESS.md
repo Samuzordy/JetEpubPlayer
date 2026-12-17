@@ -1,6 +1,85 @@
-# PROGRESS — EPUB Player (`epub-voice-player`)
+# PROGRESS — JetEpubPlayer (`jetepubplayer`)
 
 Registro contínuo de decisões, alterações, comandos, testes e limitações. Formato: mais recente no topo.
+
+---
+
+## Etapa 5 — GitHub, Vercel e lançamento beta v0.9.0-beta (2026-12-17)
+
+**Status:** em andamento. Base: Etapa 4.1 aprovada (`349c278`, hoje `f87009a` após a reescrita abaixo). Autorizado:
+preparar a publicação com repositório **privado** e deploy de acesso restrito. **Não tornar público sem a aprovação
+final do responsável.** Nenhuma funcionalidade nova.
+
+### 1. Privacidade e histórico
+- **Raiz do Git:** a pasta do projeto (`git rev-parse --show-toplevel`). Sem remotos antes desta etapa.
+- **Backup privado (não publicar):** `C:/Users/<usuário>/Documents/Projetinhos/JetEpubPlayer/backups/2026-12-17-antes-etapa5/`,
+  com o bundle de todas as refs (`git bundle verify` ok), um `.tar` da pasta com o `.git` e as alterações em andamento,
+  e `SHA256SUMS`. Restauração verificada: clone do bundle com `fsck` limpo, 8 commits e a mesma árvore do HEAD
+  (`31d35ee7`). O backup ainda contém o e-mail pessoal e o tokenizador; o backup da Etapa 4.1 continua na pasta
+  `backups/2026-12-17-antes-limpeza/`.
+- **Varredura antes da reescrita** (metadados e todos os blobs de todos os commits): o e-mail pessoal aparecia só como
+  autor/committer dos 8 commits; nenhum caminho pessoal, IP local, token (GitHub, Hugging Face, AWS, OpenAI, Slack) ou
+  chave privada; nenhum arquivo `.env`, credencial, `.claude` ou `.local`. Arquivos grandes: só o tarball e os dados do
+  espeak-ng. EPUBs: só as duas fixtures sintéticas.
+- **Reescrita** (`git-filter-repo` numa cópia separada, depois aplicada ao original):
+  - `--mailmap`: autor e committer passam a `Samuel Faria <Samuzordy@users.noreply.github.com>` (nome preservado).
+  - `--path src/lib/pocket/__fixtures__/pocket-pt-tokenizer.model --invert-paths`: o tokenizador da Kyutai sai de todo
+    o histórico (item 3).
+  - Verificado commit a commit: mesmas mensagens, nomes e datas; a árvore só difere pela ausência do tokenizador (a
+    partir da Etapa 2.2). Depois: 0 ocorrências do e-mail pessoal, 0 objetos do tokenizador, `fsck` ok, reflog
+    expirado e `gc --prune=now` (os commits antigos não existem mais no repositório). `user.email` local = noreply.
+  - Observação: os commits antigos (Etapas 2.2–4.1) deixam de passar nos testes do tokenizador sem
+    `npm run fixtures:fetch` (o arquivo não está mais neles).
+
+| Etapa | Hash (Etapa 4.1) | Hash novo |
+|---|---|---|
+| 1 | b50b8f3 | 5e2e363 |
+| 1.1 | 7117438 | 479bdc9 |
+| 2 | 111ba5c | d49450a |
+| 2.1 | d477635 | 9bf03be |
+| 2.2 | bd77064 | 87f5c0b |
+| 3 | 585a222 | e6f0880 |
+| 4 | 6bdc7ca | 5602cfe |
+| 4.1 | 349c278 | f87009a |
+
+### 2. Versão
+- `package.json`: nome `jetepubplayer`, versão `0.9.0-beta`, `repository`/`homepage` `Samuzordy/JetEpubPlayer`.
+- Rodapé: "JetEpubPlayer 0.9.0-beta" e link **"Código-fonte desta versão"** para o commit exato do build
+  (`src/lib/build.ts`; constantes do Vite a partir de `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` ou do HEAD limpo; com
+  alterações não commitadas, o link vai para a página do repositório). Aviso de que a beta não foi testada em iPhone.
+- Kokoro padrão, voz do navegador como alternativa (inalterados).
+
+### 3. Pocket TTS — análise e configuração da release
+- **Análise do repositório e do histórico:** os pesos ONNX, os estados de voz (`.safetensors`) e o `bundle.json` nunca
+  estiveram no repositório (o app os baixa do Hugging Face). **Estava** versionado, desde a Etapa 2.2, o tokenizador
+  SentencePiece da Kyutai (`src/lib/pocket/__fixtures__/pocket-pt-tokenizer.model`, 61 KB, CC BY 4.0, mesmo arquivo do
+  modelo), usado só nos testes. Como a redistribuição de arquivos da Kyutai não pode ser presumida, ele foi **removido
+  do repositório e de todo o histórico** (item 1). `pocket-pt-tokens.json` (ids gerados pela biblioteca oficial para
+  frases próprias e de domínio público) não é arquivo da Kyutai e ficou.
+- **Testes:** `npm run fixtures:fetch` (`scripts/fetch-test-fixtures.mjs`) baixa o tokenizador da mesma revisão fixa do
+  app (`KevinAHM/pocket-tts-onnx@58a6d00`), confere o SHA-256 e grava em `.local/fixtures/` (ignorado). Helper
+  `src/lib/pocket/testTokenizer.ts`: sem o arquivo, os testes dependentes são pulados localmente com aviso; com `CI`
+  definido, falham. Novo teste: o tokenizador baixado tem o SHA-256 de `POCKET_FILES`. Verificado nos dois cenários
+  (sem o arquivo: 9 pulados; com `CI=true` sem o arquivo: falham).
+- **Release pública sem Pocket:** `src/lib/features.ts` (`POCKET_ENABLED = DEV || VITE_ENABLE_POCKET === 'true'`). No
+  build de produção, o plugin `pocketRelease` (vite.config.ts) troca `PocketTTSEngine.ts` por
+  `src/lib/pocket/disabledEngine.ts` (motor indisponível, sem worker); a opção some da interface; as preferências
+  salvas com `pocket` caem no Kokoro (lógica existente de `isAvailable`); `POCKET_MODEL_BYTES` marcado `@__PURE__`
+  para a lista de arquivos sair do bundle. `npm run check:release` confirma: nenhum `pocket.worker`, URL ou nome de
+  arquivo do Pocket no `dist/`. `VITE_ENABLE_POCKET=true npm run build` gera o build completo (conferido: worker
+  presente, smoke 20/20 com 90 trocas). O `bench:narration` avisa se pedirem `--engine pocket` num build sem ele.
+- **Situação jurídica:** inalterada — a aplicabilidade do aviso de "uso proibido" da Kyutai ao lado da CC BY 4.0
+  continua sem avaliação jurídica. Com o motor desligado e sem arquivos da Kyutai no repositório, a release pública
+  não distribui nem oferece o Pocket TTS. O código do motor (GPL, do projeto) continua no repositório.
+
+### 4–6. GitHub, Vercel e validação
+- GitHub CLI 2.108.0 instalado (winget). Vercel CLI via `npx vercel`.
+- CI: novo passo `npm run fixtures:fetch` antes dos testes e `npm run check:release -- --require-commit` após o build.
+- Smoke: troca de motores conforme o build e verificação "Pocket TTS desligado no build público".
+- Validação local (2026-12-17, antes do commit): 29 arquivos / **260 testes** ok (PowerShell); lint ok; build ok;
+  `check:release` ok; smoke **20/20** no build público (60 trocas de motor) e 20/20 com `VITE_ENABLE_POCKET=true`.
+- *(Pendente: autenticação do GitHub e da Vercel, push, CI remoto, tag/release, deploy e validação pelo HTTPS da
+  Vercel.)*
 
 ---
 

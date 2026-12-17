@@ -5,7 +5,8 @@
 Aplicativo web gratuito e de código aberto que narra livros EPUB sem DRM com síntese de voz, inteiramente no navegador.
 Sem conta, sem servidor, sem APIs pagas: o livro não sai do seu aparelho. O português brasileiro é o idioma prioritário.
 
-> **Situação:** MVP, ainda não publicado. Licenciado sob a **GPL-3.0-or-later** (veja [Licença](#licença)).
+> **Situação:** beta pública **v0.9.0-beta**. Licenciado sob a **GPL-3.0-or-later** (veja [Licença](#licença)).
+> Testado no Chrome do desktop; **ainda não testado em iPhone real** (veja [Requisitos de hardware](#requisitos-de-hardware)).
 
 ## Funcionalidades
 
@@ -19,7 +20,7 @@ Sem conta, sem servidor, sem APIs pagas: o livro não sai do seu aparelho. O por
 | Motor | O que é | Download no primeiro uso | Observações |
 |---|---|---|---|
 | **Kokoro-82M** (padrão) | Voz neural local (ONNX Runtime Web, WASM ou WebGPU) | ~88 MB (CPU) ou ~310 MB (GPU) + ~0,5 MB por voz | Vozes `pf_dora`, `pm_alex`, `pm_santa`. Fonemas do português pelo eSpeak NG (empacotado, compilado do fonte em `vendor/espeak-ng/`). |
-| **Pocket TTS** (experimental) | Modelo português da Kyutai, ONNX int8, local | ~125 MB + ~6 MB por voz | Seis vozes com licença permissiva. As vozes vêm de falantes de inglês (sotaque). Não é o padrão. |
+| **Pocket TTS** (experimental, **desligado na versão pública**) | Modelo português da Kyutai, ONNX int8, local | ~125 MB + ~6 MB por voz | Seis vozes com licença permissiva. As vozes vêm de falantes de inglês (sotaque). Só nos builds de desenvolvimento local; veja [Pocket TTS na versão pública](#pocket-tts-na-versão-pública). |
 | **Voz do navegador** (alternativa) | Web Speech API | nenhum | Vozes do sistema/navegador; algumas usam serviços online do fornecedor. Retomada e ±15 s são aproximados (por frase). |
 
 Os modelos são baixados do Hugging Face em revisões fixas, conferidos pelo SHA-256 e guardados na Cache Storage do
@@ -51,15 +52,28 @@ npm run dev:https    # HTTPS com certificado autoassinado, para testar no celula
 Outros scripts:
 
 ```sh
+npm run fixtures:fetch   # baixa fixtures de teste de terceiros que não ficam no Git (revisão fixa, SHA-256 conferido)
 npm run test             # testes unitários e de componentes (Vitest)
 npm run lint             # ESLint
-npm run build            # checagem de tipos e build de produção em dist/
+npm run build            # checagem de tipos e build de produção em dist/ (versão pública: Pocket TTS desligado)
+npm run check:release    # confere o dist/: Pocket TTS ausente, licenças e fonte do eSpeak NG presentes, link do fonte
 npm run preview          # serve dist/ com os cabeçalhos de segurança de produção
 npm run smoke            # teste de fumaça ponta a ponta no Chrome instalado (playwright-core)
 npm run bench:narration  # benchmark longo de narração (baixa os modelos; veja o cabeçalho do script)
 ```
 
 `smoke` e `bench:narration` usam o Google Chrome instalado (`CHROME_PATH` para outro caminho) e apenas livros sintéticos.
+Sem `npm run fixtures:fetch`, os testes do Pocket TTS que dependem do tokenizador são pulados localmente (o CI sempre
+baixa).
+
+### Pocket TTS na versão pública
+
+Os cards de modelo da Kyutai trazem um aviso de "uso proibido" ao lado da licença CC BY 4.0. Não foi avaliado se esse
+aviso vincula juridicamente, por isso o projeto não presume autorização para redistribuir arquivos da Kyutai nem para
+oferecer o motor publicamente: o build de produção (`npm run build`) deixa o Pocket TTS fora do bundle (sem worker e
+sem download de modelo ou vozes), e nenhum arquivo da Kyutai fica neste repositório. A implementação está intacta e
+ligada no `npm run dev` e nos testes. Para gerar um build com ele, para avaliação local:
+`VITE_ENABLE_POCKET=true npm run build`.
 
 ## Privacidade e armazenamento local
 
@@ -81,9 +95,19 @@ npm run bench:narration  # benchmark longo de narração (baixa os modelos; veja
 
 ## Publicar na Vercel
 
-O app é um site estático. Configuração na Vercel: framework **Vite**, comando `npm run build`, diretório `dist`, sem
-variáveis de ambiente. O `vercel.json` traz os cabeçalhos de segurança; mantenha-o igual ao `security-headers.json` (um
-teste confere). Confira as condições vigentes do plano da Vercel antes de publicar.
+O app é um site estático: framework **Vite**, comando `npm run build`, diretório `dist`, sem variáveis de ambiente (não
+defina `VITE_ENABLE_POCKET`). O `vercel.json` traz os cabeçalhos de segurança; mantenha-o igual ao
+`security-headers.json` (um teste confere). O rodapé aponta para o código-fonte do commit exato do build (GPL-3.0 §6),
+então publique só a partir de um commit limpo e já enviado ao GitHub:
+
+```sh
+npm ci && npm run fixtures:fetch && npm run lint && npm run test
+npx vercel build                       # roda npm run build no formato de saída da Vercel
+npm run check:release -- --require-commit
+npx vercel deploy --prebuilt           # deploy de prévia (acrescente --prod para produção)
+```
+
+Confira as condições vigentes do plano da Vercel antes de publicar.
 
 ## Contribuir
 

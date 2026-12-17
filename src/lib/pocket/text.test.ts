@@ -1,11 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { POCKET_LEADING_PAD, POCKET_MAX_TOKENS_PER_CHUNK } from './config';
-import { SentencePiece } from './sentencepiece';
+import { skipWithoutTokenizer, tokenizer } from './testTokenizer';
 import { chunkForPocket, ensureTerminalPunctuation, normalizeForPocket } from './text';
 
-const sp = new SentencePiece(new Uint8Array(readFileSync(new URL('./__fixtures__/pocket-pt-tokenizer.model', import.meta.url))));
-const count = (s: string) => sp.encode(s).length;
+const count = (s: string) => tokenizer!.encode(s).length;
 const PAD = ' '.repeat(POCKET_LEADING_PAD);
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
@@ -24,13 +22,13 @@ describe('texto para o Pocket TTS', () => {
     expect(ensureTerminalPunctuation("Disse 'sim'")).toBe("Disse 'sim'.");
   });
 
-  it('enchimento inicial, maiúscula e quadros após o fim de fala', () => {
+  it.skipIf(skipWithoutTokenizer)('enchimento inicial, maiúscula e quadros após o fim de fala', () => {
     expect(chunkForPocket('capítulo quatro', count)).toEqual([{ text: `${PAD}Capítulo quatro.`, framesAfterEos: 5 }]);
     const [long] = chunkForPocket('A casa ficava no alto do morro, e de lá se via o mar inteiro.', count);
     expect(long!.framesAfterEos).toBe(3);
   });
 
-  it('agrupa frases até o limite de tokens sem perder nem repetir palavras', () => {
+  it.skipIf(skipWithoutTokenizer)('agrupa frases até o limite de tokens sem perder nem repetir palavras', () => {
     const text =
       'Minha mãe era boa criatura. Tinha medo de tudo. Ficamos calados alguns instantes, olhando o jardim molhado ' +
       'pela chuva da tarde, enquanto os vizinhos conversavam na varanda e as crianças corriam pela rua de terra, ' +
@@ -41,14 +39,14 @@ describe('texto para o Pocket TTS', () => {
     expect(chunks.flatMap((c) => words(c.text))).toEqual(words(text));
   });
 
-  it('frase única longa demais é dividida (vírgulas e, em último caso, palavras)', () => {
+  it.skipIf(skipWithoutTokenizer)('frase única longa demais é dividida (vírgulas e, em último caso, palavras)', () => {
     const text = Array.from({ length: 40 }, (_, i) => `palavra${i}`).join(' ') + '.';
     const chunks = chunkForPocket(text, count);
     for (const c of chunks) expect(count(c.text)).toBeLessThanOrEqual(POCKET_MAX_TOKENS_PER_CHUNK);
     expect(chunks.flatMap((c) => words(c.text))).toEqual(words(text));
   });
 
-  it('texto sem letras nem números não gera trechos', () => {
+  it.skipIf(skipWithoutTokenizer)('texto sem letras nem números não gera trechos', () => {
     expect(chunkForPocket('* * *', count)).toEqual([]);
     expect(chunkForPocket('—', count)).toEqual([]);
   });

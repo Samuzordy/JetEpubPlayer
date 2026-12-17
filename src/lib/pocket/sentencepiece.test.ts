@@ -1,13 +1,20 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { SentencePiece } from './sentencepiece';
+import { POCKET_FILES } from './config';
+import type { SentencePiece } from './sentencepiece';
+import { skipWithoutTokenizer, tokenizer, tokenizerBytes } from './testTokenizer';
 
 const fixture = (name: string) => new URL(`./__fixtures__/${name}`, import.meta.url);
-const model = new Uint8Array(readFileSync(fixture('pocket-pt-tokenizer.model')));
 const golden = JSON.parse(readFileSync(fixture('pocket-pt-tokens.json'), 'utf-8')) as Array<{ text: string; ids: number[] }>;
 
-describe('SentencePiece (Pocket TTS, português)', () => {
-  const sp = new SentencePiece(model);
+describe.skipIf(skipWithoutTokenizer)('SentencePiece (Pocket TTS, português)', () => {
+  const model = tokenizerBytes ?? new Uint8Array();
+  const sp = tokenizer as SentencePiece;
+
+  it('é o tokenizador da revisão fixa (SHA-256)', () => {
+    expect(createHash('sha256').update(model).digest('hex')).toBe(POCKET_FILES.tokenizer.sha256);
+  });
 
   it('lê a especificação do modelo', () => {
     expect(sp.vocabSize).toBe(4000);

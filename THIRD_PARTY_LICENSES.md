@@ -86,6 +86,14 @@ from pinned revisions, checks their SHA-256 and keeps them in the Cache Storage.
 
 ### Pocket TTS (experimental engine) — CC BY 4.0
 
+> **Public release (v0.9.0-beta, stage 5): Pocket TTS is disabled.** The production build leaves the engine out of the
+> bundle (no worker, no model or voice download), and no Kyutai file is kept in this repository or its history (the
+> SentencePiece tokenizer formerly used as a test fixture was removed from the whole history; tests download it from
+> the pinned revision). Reason: whether Kyutai's "prohibited use" notice (below) binds next to CC BY 4.0 has not been
+> assessed legally, and the project does not assume permission. The implementation stays in the source code (GPL) and
+> is enabled only in local development builds (`npm run dev`, or `VITE_ENABLE_POCKET=true npm run build`). The
+> information below documents the engine for that use and for a future decision.
+
 - Model: Pocket TTS by **Kyutai**, Portuguese model v2.0.0. Weights licensed under
   **CC BY 4.0** (<https://creativecommons.org/licenses/by/4.0/>).
 - ONNX export: **KevinAHM**, `KevinAHM/pocket-tts-onnx`, <https://huggingface.co/KevinAHM/pocket-tts-onnx>, revision
@@ -148,9 +156,10 @@ These notes give sources; they are not legal advice.
 - **eSpeak NG (GPL-3.0-or-later) in the bundle.** A public deployment serves the JS/WASM to every visitor, which
   distributes eSpeak NG. The bundle as a whole is therefore distributed under GPL-3.0-or-later, the project license,
   and eSpeak NG's Corresponding Source ships with it (section 1).
-- **The app's own Corresponding Source.** The minified build is object code. A public deployment must also offer
-  this project's source, for example through a link to the public repository at the deployed commit. To be done at
-  publication (stage 5).
+- **The app's own Corresponding Source.** The minified build is object code. The app footer links to "Código-fonte
+  desta versão": the repository tree at the exact commit that was built (`VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` or the
+  clean `HEAD`; checked by `npm run check:release -- --require-commit`). The link only works for visitors once the
+  repository is public.
 - **Permissive dependencies with GPL-3.0.** MIT, ISC, BSD-2/3-Clause, Zlib and Apache-2.0 are listed by the FSF as
   GPL-3.0-compatible (<https://www.gnu.org/licenses/license-list.html>). jszip is dual-licensed and also offers
   GPL-3.0-or-later.

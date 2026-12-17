@@ -14,6 +14,8 @@ import { KOKORO_PRESETS, KOKORO_PT_VOICES } from './lib/kokoro/config';
 import { createKokoroEngine } from './lib/kokoro/createKokoroEngine';
 import { POCKET_DEFAULT_VOICE, POCKET_PRESETS, POCKET_VOICES } from './lib/pocket/config';
 import { createPocketEngine } from './lib/pocket/PocketTTSEngine';
+import { POCKET_ENABLED } from './lib/features';
+import { APP_VERSION, SOURCE_URL } from './lib/build';
 import {
   convertCursor,
   prepareBook,
@@ -708,16 +710,18 @@ export default function App() {
               />
               Kokoro (neural, local)
             </label>
-            <label>
-              <input
-                type="radio"
-                name="engine"
-                checked={engineKind === 'pocket'}
-                onChange={() => selectEngine('pocket')}
-                disabled={!pocket.isAvailable()}
-              />
-              Pocket TTS (neural, local · experimental)
-            </label>
+            {POCKET_ENABLED && (
+              <label>
+                <input
+                  type="radio"
+                  name="engine"
+                  checked={engineKind === 'pocket'}
+                  onChange={() => selectEngine('pocket')}
+                  disabled={!pocket.isAvailable()}
+                />
+                Pocket TTS (neural, local · experimental)
+              </label>
+            )}
             <label>
               <input type="radio" name="engine" checked={engineKind === 'webspeech'} onChange={() => selectEngine('webspeech')} />
               Voz do navegador
@@ -795,16 +799,22 @@ export default function App() {
 
       <footer className="note">
         <p>
-          Narração sintetizada. Com o Kokoro ou o Pocket TTS, a voz é gerada no seu navegador (o modelo é baixado do
-          Hugging Face no primeiro uso); com a voz do navegador, algumas vozes podem usar serviços online do fornecedor do navegador ou do
-          sistema. O livro não é enviado a nenhum servidor deste app.
+          Narração sintetizada. Com {POCKET_ENABLED ? 'o Kokoro ou o Pocket TTS' : 'o Kokoro'}, a voz é gerada no seu navegador
+          (o modelo é baixado do Hugging Face no primeiro uso); com a voz do navegador, algumas vozes podem usar serviços online
+          do fornecedor do navegador ou do sistema. O livro não é enviado a nenhum servidor deste app.
         </p>
-        <p>No iPhone, a narração pode parar com a tela bloqueada ou o app em segundo plano. Tempos com “≈” são estimados.</p>
         <p>
-          Vozes: Kokoro-82M (hexgrad, Apache-2.0); Pocket TTS (Kyutai, CC BY 4.0; export ONNX de KevinAHM; vozes de VCTK,
-          Alba MacKenna e doações CC0). Fonemas: eSpeak NG (GPL-3.0-or-later). JetEpubPlayer é software livre (GPL-3.0-or-later).{' '}
-          <a href="/THIRD_PARTY_LICENSES.md">Licenças e créditos</a> · <a href="/LICENSE.txt">Licença</a> ·{' '}
-          <a href="/licenses/espeak-ng/README.md">Código-fonte do eSpeak NG</a>.
+          No iPhone, a narração pode parar com a tela bloqueada ou o app em segundo plano; esta versão beta ainda não foi
+          testada em iPhone real. Tempos com “≈” são estimados.
+        </p>
+        <p>
+          Vozes: Kokoro-82M (hexgrad, Apache-2.0)
+          {POCKET_ENABLED
+            ? '; Pocket TTS (Kyutai, CC BY 4.0; export ONNX de KevinAHM; vozes de VCTK, Alba MacKenna e doações CC0)'
+            : ''}
+          . Fonemas: eSpeak NG (GPL-3.0-or-later). JetEpubPlayer {APP_VERSION} é software livre (GPL-3.0-or-later).{' '}
+          <a href={SOURCE_URL}>Código-fonte desta versão</a> · <a href="/THIRD_PARTY_LICENSES.md">Licenças e créditos</a> ·{' '}
+          <a href="/LICENSE.txt">Licença</a> · <a href="/licenses/espeak-ng/README.md">Código-fonte do eSpeak NG</a>.
         </p>
       </footer>
     </main>

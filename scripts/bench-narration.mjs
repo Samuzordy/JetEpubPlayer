@@ -5,6 +5,7 @@
 //
 //   npm run build && npm run bench:narration -- --engine kokoro --seconds 180 --rate 1 --library --switch
 //   Saída JSON em .local/bench/ (fora do Git). Baixa ~100 MB (Kokoro) ou ~130 MB (Pocket TTS) por execução.
+//   Pocket TTS (desligado no build público): VITE_ENABLE_POCKET=true npm run build antes de --engine pocket.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -41,6 +42,9 @@ try {
   writeFileSync(file, await buildSyntheticEpub({ title: 'Livro de Benchmark', chapters: 8, paragraphsPerChapter: 80, seed: 11 }));
   await page.locator('input[type=file]').setInputFiles(file);
   await page.getByRole('heading', { name: 'Livro de Benchmark' }).waitFor();
+  if (engine === 'pocket' && (await page.getByLabel(LABEL.pocket).count()) === 0) {
+    throw new Error('Pocket TTS não está neste build: rode VITE_ENABLE_POCKET=true npm run build.');
+  }
   if (engine !== 'kokoro') await page.getByLabel(LABEL[engine], { exact: engine === 'webspeech' }).check();
   await page.getByLabel('Velocidade').selectOption(rate);
 
@@ -108,7 +112,10 @@ try {
   if (doSwitch) {
     // Troca repetida entre os três motores: trocar para a reprodução e descarrega o outro modelo neural; depois de
     // cada troca, Play de novo até narrar. Mede a memória com cada modelo carregado (deve haver só um por vez).
-    const order = engine === 'kokoro' ? ['pocket', 'webspeech', 'kokoro'] : ['kokoro', 'webspeech', 'pocket'];
+    const hasPocket = (await page.getByLabel(LABEL.pocket).count()) > 0;
+    const order = (engine === 'kokoro' ? ['pocket', 'webspeech', 'kokoro'] : ['kokoro', 'webspeech', 'pocket']).filter(
+      (k) => hasPocket || k !== 'pocket',
+    );
     out.switches = [];
     let narrating = 0;
     for (let round = 0; round < 2; round++) {
