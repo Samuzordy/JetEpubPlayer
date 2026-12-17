@@ -8,11 +8,14 @@ vai para `docs/PROGRESS.md`.
 
 **Opção A — deploy da Vercel (recomendada, v0.9.0-beta).** HTTPS real, com os mesmos cabeçalhos de produção:
 
-1. Abra no Safari o endereço do deploy de prévia informado em `docs/PROGRESS.md` (Etapa 5). Enquanto o acesso for
-   restrito, a Vercel pede login: entre com a conta da Vercel dona do projeto (a mesma do PC).
-2. Confira no rodapé "JetEpubPlayer 0.9.0-beta" e o link "Código-fonte desta versão".
+1. Abra no Safari a prévia privada:
+   <https://jetepubplayer-q65171jyy-samuel-farias-projects-e9497cd4.vercel.app> (o endereço de cada nova prévia fica em
+   `docs/PROGRESS.md`). A Vercel pede login: entre com a conta da Vercel dona do projeto (a mesma do PC, "Continue
+   with GitHub").
+2. Confira no rodapé "JetEpubPlayer 0.9.0-beta" e o link "Código-fonte desta versão". A prévia tem os **três motores**
+   (o Pocket TTS fica desligado só na produção pública).
 
-**Opção B — PC na rede local** (para testar alterações ainda não publicadas, ou o Pocket TTS):
+**Opção B — PC na rede local** (para testar alterações ainda não publicadas):
 
 1. No PC, na pasta do projeto: `npm run dev:https`. O terminal mostra um endereço como `https://192.168.x.y:5174`.
    O iPhone e o PC precisam estar na mesma rede Wi-Fi. O Firewall do Windows pode pedir permissão para o Node.
@@ -36,7 +39,7 @@ Em ambos:
 | 5 | Kokoro: fluidez | Ouvir 3 min a 1x | Anote se há pausas entre trechos e se aparece o aviso de "limite" |
 | 6 | Kokoro: 1,5x e 2x | Mudar a velocidade tocando | Velocidade muda sem recomeçar; anote pausas |
 | 7 | Kokoro: cache | Recarregar a página, Play | Não baixa de novo; começa mais rápido |
-| 8 | Pocket TTS (só opção B) | Motor Pocket → Play, ouvir 2 min | Desligado na versão pública (opção A: a opção não aparece). Na opção B: anote se carrega, o tempo até o 1º áudio e as pausas. É provável que não acompanhe o tempo real |
+| 8 | Pocket TTS | Motor Pocket → Play, ouvir 2 min; depois trocar cada uma das 6 vozes | Baixa ~130 MB + ~6 MB por voz. Anote se carrega, o tempo até o 1º áudio e as pausas. É provável que não acompanhe o tempo real. Na produção pública a opção não aparece (intencional) |
 | 9 | Pausa/retomada | Pausar e retomar no Kokoro | Retoma do ponto exato do áudio |
 | 10 | ±15 s e capítulos | Usar os botões | Pula sem fila duplicada |
 | 11 | Volume | Controle de volume | No iOS o controle fica desabilitado com aviso; use os botões do aparelho |

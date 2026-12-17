@@ -100,10 +100,14 @@ variables (do not set `VITE_ENABLE_POCKET`). `vercel.json` provides the security
 
 ```sh
 npm ci && npm run fixtures:fetch && npm run lint && npm run test
-npx vercel build                       # runs npm run build with the Vercel output layout
-npm run check:release -- --require-commit
-npx vercel deploy --prebuilt           # preview deployment (add --prod for production)
+npx vercel pull --environment=preview
+npx vercel build --target=preview      # always pass the target: the default is production
+VITE_ENABLE_POCKET=true npm run check:release -- --require-commit
+npx vercel deploy --prebuilt           # preview deployment; check "target preview" with vercel inspect
 ```
+
+Current setup: Vercel Authentication protects **all** deployments, including the production domain. The Preview
+environment sets `VITE_ENABLE_POCKET=true` (all three engines, private); production builds keep Pocket TTS disabled.
 
 Check Vercel's current plan terms before deploying.
 

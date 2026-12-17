@@ -91,7 +91,8 @@ from pinned revisions, checks their SHA-256 and keeps them in the Cache Storage.
 > SentencePiece tokenizer formerly used as a test fixture was removed from the whole history; tests download it from
 > the pinned revision). Reason: whether Kyutai's "prohibited use" notice (below) binds next to CC BY 4.0 has not been
 > assessed legally, and the project does not assume permission. The implementation stays in the source code (GPL) and
-> is enabled only in local development builds (`npm run dev`, or `VITE_ENABLE_POCKET=true npm run build`). The
+> is enabled only in local development builds (`npm run dev`, or `VITE_ENABLE_POCKET=true npm run build`) and in the
+> maintainer's private, access-protected Vercel preview (not public). The
 > information below documents the engine for that use and for a future decision.
 
 - Model: Pocket TTS by **Kyutai**, Portuguese model v2.0.0. Weights licensed under

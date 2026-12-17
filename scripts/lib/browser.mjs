@@ -15,8 +15,21 @@ export function arg(name, fallback) {
   return v === undefined || v.startsWith('--') ? true : v;
 }
 
-/** Sobe `vite preview` (exige `npm run build` antes) e espera responder. */
+/**
+ * Sobe `vite preview` (exige `npm run build` antes) e espera responder. Com `BASE_URL`, usa um deploy remoto (ex.: a
+ * prévia protegida da Vercel); com `VERCEL_AUTOMATION_BYPASS_SECRET`, a primeira navegação leva o segredo de bypass
+ * na URL e a Vercel grava um cookie da mesma origem (o segredo não vai para outros hosts, como o Hugging Face).
+ */
 export async function startPreview(port) {
+  if (process.env.BASE_URL) {
+    const base = new URL(process.env.BASE_URL);
+    const secret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    if (secret) {
+      base.searchParams.set('x-vercel-protection-bypass', secret);
+      base.searchParams.set('x-vercel-set-bypass-cookie', 'true');
+    }
+    return { url: base.toString(), stop: () => {} };
+  }
   const proc = spawn(process.execPath, [path.join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--port', String(port), '--strictPort'], {
     cwd: ROOT,
     stdio: 'ignore',

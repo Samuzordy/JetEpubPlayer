@@ -5,6 +5,8 @@
 //
 //   npm run build && npm run bench:narration -- --engine kokoro --seconds 180 --rate 1 --library --switch
 //   Saída JSON em .local/bench/ (fora do Git). Baixa ~100 MB (Kokoro) ou ~130 MB (Pocket TTS) por execução.
+//   --voices: toca cada voz do motor neural (download e SHA-256 de cada estado de voz no 1º uso).
+//   BASE_URL=https://... (e VERCEL_AUTOMATION_BYPASS_SECRET para prévias protegidas): mede um deploy remoto.
 //   Pocket TTS (desligado no build público): VITE_ENABLE_POCKET=true npm run build antes de --engine pocket.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +19,7 @@ const seconds = Number(arg('seconds', 120));
 const rate = String(arg('rate', '1'));
 const library = arg('library') === true;
 const doSwitch = arg('switch') === true;
+const doVoices = arg('voices') === true;
 const LABEL = { kokoro: /^Kokoro/, pocket: /^Pocket TTS/, webspeech: 'Voz do navegador' };
 const UNDERRUN_MS = 400;
 
@@ -24,7 +27,11 @@ const { url, stop } = await startPreview(Number(arg('port', 4198)));
 const b = await openBrowser({ headless: arg('headed') !== true });
 const { page, errors } = b;
 const r = reporter();
-const out = { engine, seconds, rate, library, samples: [] };
+const out = { engine, seconds, rate, library, remote: Boolean(process.env.BASE_URL), samples: [] };
+const hfResponses = [];
+page.on('response', (res) => {
+  if (res.url().startsWith('https://huggingface.co/') || res.url().includes('.hf.co/')) hfResponses.push({ url: res.url().split('?')[0], status: res.status() });
+});
 
 const memory = () =>
   page.evaluate(async () => {
@@ -109,6 +116,30 @@ try {
   r.check(`${engine}: blob URLs não crescem`, Math.max(...live) <= 6, `vivas ${Math.min(...live)}–${Math.max(...live)}`);
   r.check(`${engine}: ainda narrando no fim`, /^Narrando/.test(out.samples.at(-1)?.status ?? ''), out.samples.at(-1)?.status);
 
+  if (doVoices && engine !== 'webspeech') {
+    // Cada voz: escolher, esperar um novo áudio tocar e o status "Narrando". Falha de download ou de SHA-256 vira erro
+    // visível no painel (IntegrityError), detectado aqui.
+    const name = engine === 'pocket' ? 'Pocket TTS' : 'Kokoro';
+    const select = page.getByLabel(`Voz ${name}`);
+    const ids = await select.locator('option').evaluateAll((os) => os.map((o) => o.value));
+    out.voices = [];
+    for (const id of ids) {
+      const before = await page.evaluate(() => window.__probe.audio.filter((e) => e.type === 'playing').length);
+      const t = Date.now();
+      await select.selectOption(id);
+      const play = page.getByRole('button', { name: 'Reproduzir' });
+      if (await play.isVisible().catch(() => false)) await play.click();
+      const ok = await page
+        .waitForFunction((n) => window.__probe.audio.filter((e) => e.type === 'playing').length > n && /^Narrando/.test(document.querySelector('p.status')?.textContent ?? ''), before, { timeout: 180000 })
+        .then(() => true, () => false);
+      const alerts = page.locator('[role=alert]');
+      const err = (await alerts.count()) ? await alerts.first().innerText() : '';
+      out.voices.push({ id, ok: ok && !err, seconds: Math.round((Date.now() - t) / 100) / 10, error: err || undefined });
+      await page.waitForTimeout(4000);
+    }
+    r.check(`${engine}: todas as vozes tocam`, out.voices.every((v) => v.ok), out.voices.map((v) => `${v.id} ${v.ok ? `${v.seconds} s` : `FALHOU ${v.error ?? ''}`}`).join(' · '));
+  }
+
   if (doSwitch) {
     // Troca repetida entre os três motores: trocar para a reprodução e descarrega o outro modelo neural; depois de
     // cada troca, Play de novo até narrar. Mede a memória com cada modelo carregado (deve haver só um por vez).
@@ -140,6 +171,11 @@ try {
     );
   }
 
+  if (hfResponses.length) {
+    const bad = hfResponses.filter((x) => x.status >= 400);
+    out.huggingFace = hfResponses;
+    r.check('downloads do Hugging Face', bad.length === 0, `${hfResponses.length} respostas${bad.length ? ` · erros: ${bad.map((x) => `${x.status} ${x.url}`).join(', ')}` : ''}`);
+  }
   const p = await b.probe();
   r.check('sem violações de CSP', p.csp.length === 0, p.csp.slice(0, 3).join(' | '));
   r.check('sem erros no console', errors.length === 0, errors.slice(0, 3).join(' || '));

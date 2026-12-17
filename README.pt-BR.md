@@ -102,10 +102,15 @@ então publique só a partir de um commit limpo e já enviado ao GitHub:
 
 ```sh
 npm ci && npm run fixtures:fetch && npm run lint && npm run test
-npx vercel build                       # roda npm run build no formato de saída da Vercel
-npm run check:release -- --require-commit
-npx vercel deploy --prebuilt           # deploy de prévia (acrescente --prod para produção)
+npx vercel pull --environment=preview
+npx vercel build --target=preview      # sempre com o target: o padrão é produção
+VITE_ENABLE_POCKET=true npm run check:release -- --require-commit
+npx vercel deploy --prebuilt           # deploy de prévia; confira "target preview" no vercel inspect
 ```
+
+Configuração atual: a Vercel Authentication protege **todos** os deployments, inclusive o domínio de produção. O
+ambiente Preview define `VITE_ENABLE_POCKET=true` (os três motores, privado); o build de produção mantém o Pocket TTS
+desligado.
 
 Confira as condições vigentes do plano da Vercel antes de publicar.
 

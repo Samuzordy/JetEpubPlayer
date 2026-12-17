@@ -6,7 +6,7 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ## Etapa 5 — GitHub, Vercel e lançamento beta v0.9.0-beta (2026-12-17)
 
-**Status:** em andamento. Base: Etapa 4.1 aprovada (`349c278`, hoje `f87009a` após a reescrita abaixo). Autorizado:
+**Status:** implementada; aguarda aprovação final para tornar o GitHub público e liberar o domínio. Base: Etapa 4.1 aprovada (`349c278`, hoje `f87009a` após a reescrita abaixo). Autorizado:
 preparar a publicação com repositório **privado** e deploy de acesso restrito. **Não tornar público sem a aprovação
 final do responsável.** Nenhuma funcionalidade nova.
 
@@ -72,14 +72,100 @@ final do responsável.** Nenhuma funcionalidade nova.
   continua sem avaliação jurídica. Com o motor desligado e sem arquivos da Kyutai no repositório, a release pública
   não distribui nem oferece o Pocket TTS. O código do motor (GPL, do projeto) continua no repositório.
 
-### 4–6. GitHub, Vercel e validação
-- GitHub CLI 2.108.0 instalado (winget). Vercel CLI via `npx vercel`.
-- CI: novo passo `npm run fixtures:fetch` antes dos testes e `npm run check:release -- --require-commit` após o build.
-- Smoke: troca de motores conforme o build e verificação "Pocket TTS desligado no build público".
-- Validação local (2026-12-17, antes do commit): 29 arquivos / **260 testes** ok (PowerShell); lint ok; build ok;
-  `check:release` ok; smoke **20/20** no build público (60 trocas de motor) e 20/20 com `VITE_ENABLE_POCKET=true`.
-- *(Pendente: autenticação do GitHub e da Vercel, push, CI remoto, tag/release, deploy e validação pelo HTTPS da
-  Vercel.)*
+### 4. GitHub
+- GitHub CLI 2.108.0 (winget); login do responsável (conta `Samuzordy`, escopos `repo`, `workflow`).
+- Repositório **privado** <https://github.com/Samuzordy/JetEpubPlayer>, com descrição e tópicos (epub, text-to-speech,
+  tts, kokoro, audiobook, pt-br, portuguese, react, vite, typescript, onnxruntime-web, webassembly, web-speech-api,
+  gpl-3); wiki desativada. Enviado só o histórico sanitizado (o primeiro push caiu no envio de ~26 MB; resolvido com
+  `http.postBuffer` maior, guardado na configuração local).
+- Os commits aparecem associados à conta `Samuzordy` (a API do GitHub devolve o login do autor para o e-mail noreply
+  usado).
+- **CI** (GitHub Actions, run `50099142090`, commit `8538a20`): ok em 43 s — `npm ci`, audit 0, lint, `fixtures:fetch`
+  (tokenizador baixado, SHA-256 conferido), **260/260 testes** (nenhum pulado), build, `check:release --require-commit`
+  (Pocket fora do bundle, licenças idênticas, link para `8538a20`).
+- Tag anotada `v0.9.0-beta` em `8538a20` (o commit implantado) e **pré-release** no GitHub:
+  <https://github.com/Samuzordy/JetEpubPlayer/releases/tag/v0.9.0-beta>.
+
+### 5. Vercel
+- **Plano Hobby (gratuito):** pelos Termos de Serviço, só para uso pessoal ou não comercial. Este projeto (gratuito,
+  sem receita) se enquadra. Nenhum plano ou complemento pago foi contratado.
+- Projeto `jetepubplayer` (framework Vite), vinculado pela CLI (`npx vercel@latest`, 69.4.0). A pasta `.vercel/` e o
+  `.env.local` com o token OIDC criado pela CLI ficam fora do Git (regras já existentes; a linha que a CLI acrescentou ao
+  `.gitignore` foi desfeita por ser redundante).
+- **Incidente: deploy de produção público por engano (2026-12-17, 13:21 → 13:25, horário de Brasília).**
+  - Causa: o primeiro deploy usou `vercel build` sem `--target=preview`; o build sai para produção por padrão e o
+    `deploy --prebuilt` herdou o target. A Vercel atribuiu o domínio `jetepubplayer.vercel.app`, que a proteção padrão
+    ("standard") **não cobre**: respondeu HTTP 200 sem login por cerca de 4 minutos. As URLs geradas continuaram
+    protegidas (302).
+  - Conteúdo exposto: só o app estático da v0.9.0-beta (Pocket desligado). Nenhum segredo, dado de usuário ou livro. O
+    link de código-fonte apontava para o repositório privado.
+  - Tentativa de remover o alias: a CLI exige aprovação humana para isso; o trabalho parou e o responsável foi
+    consultado. Ele autorizou a remoção, se necessária, mas pediu antes que se tentasse a proteção gratuita.
+  - **Resolução:** `vercel project protection enable jetepubplayer --vercel-authentication --deployment-type all`. O
+    plano gratuito aceitou: a Vercel Authentication cobre agora **todos** os deployments, inclusive o domínio de
+    produção. O alias foi mantido, e o projeto e os deployments foram preservados. Verificado sem login: os cinco
+    endereços testados (domínio de produção, alias do time, URL do deploy de produção, `/LICENSE.txt`, `/assets/`)
+    respondem 302 para o login da Vercel.
+  - Prevenção: deploys de prévia sempre com `vercel build --target=preview` e `vercel deploy --prebuilt`; conferir
+    `target preview` no `vercel inspect` e testar sem login. Documentado em CLAUDE.md, README e CONTRIBUTING.
+- **Configuração por ambiente (pedido do responsável, D15):**
+  - Prévia privada: `VITE_ENABLE_POCKET=true` só no ambiente **Preview** da Vercel (`vercel env add VITE_ENABLE_POCKET
+    --environment preview`; conferido com `vercel env ls`: único alvo `preview`).
+  - Produção: sem a variável, Pocket desligado.
+  - Desenvolvimento local: três motores (inalterado).
+- **Deploy de prévia** (commit `8538a20`, árvore limpa): `vercel pull --environment=preview`, `vercel build
+  --target=preview`, `check:release --require-commit` com `VITE_ENABLE_POCKET=true` (worker do Pocket presente, licenças,
+  link para `8538a20`), saída da Vercel idêntica ao `dist/`, `vercel deploy --prebuilt`. `vercel inspect`: **target
+  preview**, Ready.
+  - **URL privada para validação:** <https://jetepubplayer-q65171jyy-samuel-farias-projects-e9497cd4.vercel.app>
+    (exige login na Vercel com a conta do projeto).
+  - O deployment de produção (`jetepubplayer.vercel.app`, Pocket desligado) continua existindo e protegido.
+
+### 6. Validação
+- **Proteção (sem login, `curl`):** prévia, produção, alias do time e URL do deploy de produção → 302 para
+  `vercel.com/sso-api`. Nenhum endereço responde sem autenticação.
+- **Cabeçalhos:** a configuração implantada (`.vercel/output/config.json`, rota `/(.*)`) tem os 7 cabeçalhos idênticos
+  a `security-headers.json` (CSP com `connect-src` só `'self'` e Hugging Face, COOP/COEP, CORP, `nosniff`,
+  `no-referrer`, Permissions-Policy).
+- **Testes de navegador no HTTPS da Vercel: não executados.** Exigiriam um segredo de bypass da proteção para automação;
+  a criação desse segredo foi bloqueada pelo controle de segurança do agente (abriria um acesso que contorna a
+  proteção) e fica para decisão do responsável. No lugar, os testes rodaram no **mesmo artefato implantado** (o
+  `dist/` do build de prévia, idêntico byte a byte ao `.vercel/output/static`), servido localmente pelo `vite preview`
+  com os mesmos cabeçalhos:
+  - `smoke` com `VITE_ENABLE_POCKET=true`: **20/20** (CSP, COOP/COEP, `crossOriginIsolated`, biblioteca, importação,
+    recarga com retomada do trecho, preferências, Pocket oferecido, 90 trocas entre os três motores, EPUB
+    corrompido/hostil/grande/60 MB, blob URLs, remoção com confirmação, sem violações de CSP nem erros).
+  - `bench:narration --engine pocket --seconds 60 --voices --switch`: **10/10**. 1º áudio em 12,0 s (com download e
+    verificação SHA-256 do modelo em perfil limpo); 20 trechos, 0 faltas de áudio (junção mediana 21 ms, máx. 31 ms);
+    página+workers 311 MB; **as seis vozes tocaram** (alba 4,3 s, azelma 9,9 s, eponine 7,7 s, javert 4,6 s, george
+    4,0 s, peter_yearsley 4,5 s até o novo áudio); trocas entre os três motores 6/6 narrando (memória ao trocar 7 MB:
+    um modelo por vez); 28 respostas do Hugging Face sem erro (os 6 arquivos do modelo Pocket, as 6 vozes, o modelo e a
+    voz do Kokoro); sem violações de CSP nem erros no console.
+- Local, build público: 260 testes, lint, audit 0, `check:release`, smoke 20/20 (ver acima).
+- Pendente: validação manual do responsável no HTTPS da Vercel (desktop e iPhone, roteiro em `docs/MOBILE_TESTING.md`).
+
+### 7. Pocket TTS público — investigação de solução definitiva
+- **Situação:** pesos e vozes sob CC BY 4.0, mais um aviso de "uso proibido" da Kyutai no card (sem imitação/clonagem de
+  voz sem consentimento, sem desinformação, sem apresentar áudio gerado como gravação real, sem conteúdo ilícito). A
+  CC BY 4.0 (§2(a)(5)(B), "No downstream restrictions") impede que *licenciados* acrescentem restrições a quem recebe o
+  material; não resolve se o próprio licenciante pode condicionar o uso com um aviso à parte. Derivados no Hugging Face
+  divergem (alguns tratam o aviso como parte da licença e o repassam; outros o tratam como pedido). A questão é
+  jurídica e não foi resolvida por esta pesquisa.
+- **Caminhos, do mais simples ao mais robusto:**
+  1. **Esclarecimento por escrito da Kyutai** (issue no repositório `kyutai-labs/pocket-tts` ou contato oficial),
+     perguntando: (a) se o aviso é condição da licença ou pedido de uso; (b) se um app web open source pode oferecer o
+     modelo publicamente, com o navegador de cada usuário baixando os arquivos do Hugging Face (sem redistribuição
+     pelo projeto), com as seis vozes CC BY/CC0, sem clonagem, com narração rotulada como sintetizada e com o aviso
+     de uso responsável. Resposta positiva + créditos já existentes = base para habilitar na produção.
+  2. **Parecer jurídico** sobre o aviso ao lado da CC BY 4.0 (se a Kyutai não responder ou responder de forma
+     ambígua).
+  3. **Mitigação técnica, a combinar com 1 ou 2** (mudança de interface, exige aprovação): antes do primeiro download
+     do Pocket, mostrar os termos da Kyutai (licença, aviso de uso proibido, créditos) e pedir aceite explícito do
+     usuário, como faz o repositório com login da Kyutai; o aceite fica no localStorage. O projeto continua sem
+     redistribuir arquivos da Kyutai.
+- Não recomendado: espelhar os arquivos em outro host (passaria a redistribuir), usar o repositório com login ou trocar
+  de modelo sem necessidade.
+- Até a decisão: produção sem Pocket; prévia privada com Pocket para avaliação do responsável.
 
 ---
 
