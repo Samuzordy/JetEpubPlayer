@@ -5,8 +5,10 @@
 A free, open-source web app that reads DRM-free EPUB books aloud with speech synthesis, entirely in your browser. No
 account, no backend, no paid APIs: the book never leaves your device. Brazilian Portuguese is the priority language.
 
-> **Status:** public beta **v0.9.0-beta**. Licensed under **GPL-3.0-or-later** (see [Licensing](#licensing)).
-> Tested on desktop Chrome; **not yet tested on a real iPhone** (see [Hardware requirements](#hardware-requirements)).
+> **Status:** public beta **v0.9.0-beta** — **<https://jetepubplayer.vercel.app>**. Licensed under
+> **GPL-3.0-or-later** (see [Licensing](#licensing)). Automated tests on desktop Chrome; checked manually by the
+> maintainer on desktop and on an iPhone 14 (not every scenario was tested; see
+> [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md)).
 
 ## Features
 
@@ -35,9 +37,9 @@ the browser voice.
 
 - **Best results:** recent desktop Chrome or Edge, served over HTTPS (or `localhost`) so the app gets multithreading,
   Cache Storage and WebGPU.
-- **iPhone/Safari: not validated on a real device yet.** Expect slower generation, background playback and locked-screen
-  playback that depend on iOS, and a volume that only the device buttons control. See
-  [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md).
+- **iPhone/Safari:** the beta was checked manually on an iPhone 14 and found satisfactory for a first version, but the
+  full test checklist was not recorded. Expect slower generation, background and locked-screen playback that depend on
+  iOS, and a volume that only the device buttons control. See [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md).
 
 ## Run locally
 
@@ -94,7 +96,13 @@ model or voice download) and no Kyutai file is kept in this repository. The impl
 ## Deploying to Vercel
 
 The app is a static site: framework **Vite**, build command `npm run build`, output directory `dist`, no environment
-variables (do not set `VITE_ENABLE_POCKET`). `vercel.json` provides the security headers; keep it in sync with
+variables in Production (do not set `VITE_ENABLE_POCKET` there).
+
+The public instance uses Vercel's Git integration: every push to `main` builds and deploys **production**
+(<https://jetepubplayer.vercel.app>, public); pushes to other branches create **preview** deployments. Previews use
+`VITE_ENABLE_POCKET=true` (Preview environment only) and are protected by Vercel Authentication (standard protection),
+so they are visible only to the project owner. Push to `main` only after CI passes on a branch or pull request. Manual
+deploys from a local, clean commit: `vercel.json` provides the security headers; keep it in sync with
 `security-headers.json` (a test checks this). The footer links to the source code of the exact commit that was built
 (GPL-3.0 §6), so deploy only from a clean, pushed commit:
 
@@ -106,8 +114,8 @@ VITE_ENABLE_POCKET=true npm run check:release -- --require-commit
 npx vercel deploy --prebuilt           # preview deployment; check "target preview" with vercel inspect
 ```
 
-Current setup: Vercel Authentication protects **all** deployments, including the production domain. The Preview
-environment sets `VITE_ENABLE_POCKET=true` (all three engines, private); production builds keep Pocket TTS disabled.
+After a deploy, check without logging in: the production domain answers 200 and every preview URL redirects to the
+Vercel login (302).
 
 Check Vercel's current plan terms before deploying.
 

@@ -49,8 +49,9 @@ npm run smoke                                    # optional, needs Google Chrome
    changelog section of `docs/PROGRESS.md`.
 2. Commit, push to `main` and wait for CI (lint, tests, build, `check:release`).
 3. Tag: `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`, then create the GitHub release from the tag.
-4. Deploy from the tagged, clean commit (see "Deploying to Vercel" in the README), so the footer links to it. Always
-   build with an explicit target (`vercel build --target=preview`); production deploys need the maintainer's approval.
+4. Production deploys automatically when `main` is pushed (Vercel Git integration), so merge to `main` only after CI
+   passes. Manual CLI deploys: always build with an explicit target (`vercel build --target=preview`); production
+   deploys need the maintainer's approval.
 
 ## Security issues
 

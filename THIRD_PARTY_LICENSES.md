@@ -159,8 +159,8 @@ These notes give sources; they are not legal advice.
   and eSpeak NG's Corresponding Source ships with it (section 1).
 - **The app's own Corresponding Source.** The minified build is object code. The app footer links to "Código-fonte
   desta versão": the repository tree at the exact commit that was built (`VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` or the
-  clean `HEAD`; checked by `npm run check:release -- --require-commit`). The link only works for visitors once the
-  repository is public.
+  clean `HEAD`; checked by `npm run check:release -- --require-commit`). The repository is public
+  (<https://github.com/Samuzordy/JetEpubPlayer>), so the link works for every visitor.
 - **Permissive dependencies with GPL-3.0.** MIT, ISC, BSD-2/3-Clause, Zlib and Apache-2.0 are listed by the FSF as
   GPL-3.0-compatible (<https://www.gnu.org/licenses/license-list.html>). jszip is dual-licensed and also offers
   GPL-3.0-or-later.

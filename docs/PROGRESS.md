@@ -6,7 +6,7 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ## Etapa 5 — GitHub, Vercel e lançamento beta v0.9.0-beta (2026-12-17)
 
-**Status:** implementada; aguarda aprovação final para tornar o GitHub público e liberar o domínio. Base: Etapa 4.1 aprovada (`349c278`, hoje `f87009a` após a reescrita abaixo). Autorizado:
+**Status:** concluída — v0.9.0-beta lançada publicamente em 2026-12-17 (§8). Base: Etapa 4.1 aprovada (`349c278`, hoje `f87009a` após a reescrita abaixo). Autorizado:
 preparar a publicação com repositório **privado** e deploy de acesso restrito. **Não tornar público sem a aprovação
 final do responsável.** Nenhuma funcionalidade nova.
 
@@ -117,8 +117,8 @@ final do responsável.** Nenhuma funcionalidade nova.
   --target=preview`, `check:release --require-commit` com `VITE_ENABLE_POCKET=true` (worker do Pocket presente, licenças,
   link para `8538a20`), saída da Vercel idêntica ao `dist/`, `vercel deploy --prebuilt`. `vercel inspect`: **target
   preview**, Ready.
-  - **URL privada para validação:** <https://jetepubplayer-q65171jyy-samuel-farias-projects-e9497cd4.vercel.app>
-    (exige login na Vercel com a conta do projeto).
+  - URL privada para validação: entregue ao responsável no relatório (não publicada no repositório; ver
+    `npx vercel ls jetepubplayer`). Exige login na Vercel com a conta do projeto.
   - O deployment de produção (`jetepubplayer.vercel.app`, Pocket desligado) continua existindo e protegido.
 
 ### 6. Validação
@@ -166,6 +166,47 @@ final do responsável.** Nenhuma funcionalidade nova.
 - Não recomendado: espelhar os arquivos em outro host (passaria a redistribuir), usar o repositório com login ou trocar
   de modelo sem necessidade.
 - Até a decisão: produção sem Pocket; prévia privada com Pocket para avaliação do responsável.
+
+### 8. Lançamento público (2026-12-17, autorizado pelo responsável)
+- **Validação manual do responsável:** desktop e **iPhone 14**, experiência considerada satisfatória para uma primeira
+  versão. Versão do iOS, navegador e resultado item a item do roteiro não foram registrados: **não se afirma que todos
+  os cenários de `docs/MOBILE_TESTING.md` foram testados.**
+- **Conferência antes de abrir o repositório:** 10 commits, todos com `Samuel Faria <Samuzordy@users.noreply.github.com>`;
+  nenhuma ocorrência de e-mail pessoal, caminho pessoal, IP local, token (GitHub, Hugging Face, Vercel, AWS, OpenAI,
+  Slack) ou chave privada em todos os blobs de todos os commits; nenhum `.env`, `.vercel`, `.local`, `.claude`, ONNX,
+  `.safetensors` ou tokenizador da Kyutai no histórico; repositório só com `main`, a tag e a pré-release; nenhum segredo
+  no GitHub Actions; o GitHub reconhece a licença como GPL-3.0.
+- **GitHub público:** <https://github.com/Samuzordy/JetEpubPlayer> (`gh repo edit --visibility public`). Sem login: página
+  do repositório, árvore do commit `8538a20` e release `v0.9.0-beta` respondem 200. Ativado o relato privado de
+  vulnerabilidades (gratuito), citado no CONTRIBUTING.
+- **Integração Git da Vercel (descoberta nesta etapa):** o projeto ficou conectado ao repositório
+  (`vercel project inspect`: `Samuzordy/JetEpubPlayer`), provavelmente pelo `vercel link` (o repositório já tinha o
+  remoto). O push do `6c96ac0` gerou um deploy de **produção** compilado na Vercel (`56o9c4jp0`), que assumiu o
+  domínio. Enquanto a proteção estava em "all", ele ficou atrás do login. Mantida a integração: produção sai de `main`
+  e o link do fonte usa `VERCEL_GIT_COMMIT_SHA`. Regra: só fazer push em `main` com o CI verde.
+- **Domínio liberado:** `vercel project protection enable --vercel-authentication --deployment-type standard` (de "all"
+  para "standard", gratuito). Sem login: `jetepubplayer.vercel.app` → 200; prévia com Pocket (página, `index.html`,
+  `LICENSE.txt`, `assets/pocket.worker-*.js`) → 302 para o login; URLs geradas dos deploys de produção → 302; o worker
+  do Pocket não existe na produção (404). **A prévia continua protegida no plano gratuito.**
+- **Conteúdo da produção (`6c96ac0`, build da Vercel):** build público local do mesmo commit com `check:release
+  --require-commit` ok (Pocket ausente, licenças e fonte do eSpeak NG, link para `6c96ac0`), comparado arquivo a arquivo
+  com o servido: **24 de 25 idênticos**; o 25º (`THIRD_PARTY_LICENSES.md`) difere só pelo fim de linha (o servido é
+  igual ao blob do Git, LF; a cópia local está em CRLF). Os 7 cabeçalhos servidos são iguais aos de
+  `security-headers.json`.
+- **Testes no HTTPS público da Vercel** (`BASE_URL=https://jetepubplayer.vercel.app/`, Chrome headless, perfil limpo):
+  - `smoke`: **20/20** (CSP, COOP/COEP, `crossOriginIsolated`, biblioteca, importação, retomada após recarga,
+    preferências, Pocket ausente, 60 trocas de motor, EPUB corrompido/hostil/grande/60 MB, blob URLs, remoção, sem
+    violações de CSP nem erros).
+  - `bench:narration --engine kokoro --seconds 90 --voices --switch`: **10/10**. 1º áudio 17,3 s (download e SHA-256
+    do modelo); 12 trechos sem faltas de áudio (junção mediana 22 ms, máx. 65 ms); página+workers 449 MB; as três vozes
+    tocaram (pf_dora 7,6 s, pm_alex 11,0 s, pm_santa 12,6 s); trocas Kokoro ↔ voz do navegador 4/4 narrando; 8
+    respostas do Hugging Face sem erro.
+- **Fontes e licenças acessíveis sem login:** `/LICENSE.txt`, `/THIRD_PARTY_LICENSES.md`, as quatro licenças do eSpeak
+  NG e o código-fonte correspondente (tarball, patches, `build.sh`, README) em `/licenses/espeak-ng/` → 200; rodapé
+  com "Código-fonte desta versão" → árvore do commit no GitHub público (200).
+- **Custos:** plano Hobby; nenhum serviço ou complemento pago contratado.
+- **Prévia privada atual (Pocket):** a URL fica com o responsável (`npx vercel ls jetepubplayer`); não é publicada no
+  repositório. Pushes em outras branches geram novas prévias, também protegidas e com Pocket.
 
 ---
 

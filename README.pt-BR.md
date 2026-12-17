@@ -5,8 +5,10 @@
 Aplicativo web gratuito e de código aberto que narra livros EPUB sem DRM com síntese de voz, inteiramente no navegador.
 Sem conta, sem servidor, sem APIs pagas: o livro não sai do seu aparelho. O português brasileiro é o idioma prioritário.
 
-> **Situação:** beta pública **v0.9.0-beta**. Licenciado sob a **GPL-3.0-or-later** (veja [Licença](#licença)).
-> Testado no Chrome do desktop; **ainda não testado em iPhone real** (veja [Requisitos de hardware](#requisitos-de-hardware)).
+> **Situação:** beta pública **v0.9.0-beta** — **<https://jetepubplayer.vercel.app>**. Licenciado sob a
+> **GPL-3.0-or-later** (veja [Licença](#licença)). Testes automatizados no Chrome do desktop; verificado manualmente
+> pelo responsável no desktop e num iPhone 14 (nem todos os cenários foram testados; veja
+> [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md)).
 
 ## Funcionalidades
 
@@ -35,8 +37,9 @@ velocidade ou usar a voz do navegador.
 
 - **Melhor resultado:** Chrome ou Edge recentes no desktop, por HTTPS (ou `localhost`), para ter multithread, Cache
   Storage e WebGPU.
-- **iPhone/Safari: ainda não validado em aparelho real.** Espere geração mais lenta, reprodução em segundo plano e com a
-  tela bloqueada dependentes do iOS, e volume controlado só pelos botões do aparelho. Veja
+- **iPhone/Safari:** a beta foi verificada manualmente num iPhone 14 e considerada satisfatória para uma primeira
+  versão, mas o roteiro completo não foi registrado. Espere geração mais lenta, reprodução em segundo plano e com a tela
+  bloqueada dependentes do iOS, e volume controlado só pelos botões do aparelho. Veja
   [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md).
 
 ## Executar localmente
@@ -95,8 +98,14 @@ ligada no `npm run dev` e nos testes. Para gerar um build com ele, para avaliaç
 
 ## Publicar na Vercel
 
-O app é um site estático: framework **Vite**, comando `npm run build`, diretório `dist`, sem variáveis de ambiente (não
-defina `VITE_ENABLE_POCKET`). O `vercel.json` traz os cabeçalhos de segurança; mantenha-o igual ao
+O app é um site estático: framework **Vite**, comando `npm run build`, diretório `dist`, sem variáveis de ambiente na
+produção (não defina `VITE_ENABLE_POCKET` nela).
+
+A instância pública usa a integração Git da Vercel: cada push em `main` gera e publica a **produção**
+(<https://jetepubplayer.vercel.app>, pública); pushes em outras branches criam deploys de **prévia**. As prévias usam
+`VITE_ENABLE_POCKET=true` (só no ambiente Preview) e ficam protegidas pela Vercel Authentication (proteção
+"standard"), visíveis só para o dono do projeto. Só faça push em `main` depois de o CI passar numa branch ou pull
+request. Deploy manual a partir de um commit local limpo: O `vercel.json` traz os cabeçalhos de segurança; mantenha-o igual ao
 `security-headers.json` (um teste confere). O rodapé aponta para o código-fonte do commit exato do build (GPL-3.0 §6),
 então publique só a partir de um commit limpo e já enviado ao GitHub:
 
@@ -108,9 +117,8 @@ VITE_ENABLE_POCKET=true npm run check:release -- --require-commit
 npx vercel deploy --prebuilt           # deploy de prévia; confira "target preview" no vercel inspect
 ```
 
-Configuração atual: a Vercel Authentication protege **todos** os deployments, inclusive o domínio de produção. O
-ambiente Preview define `VITE_ENABLE_POCKET=true` (os três motores, privado); o build de produção mantém o Pocket TTS
-desligado.
+Depois de um deploy, confira sem login: o domínio de produção responde 200 e toda URL de prévia redireciona para o
+login da Vercel (302).
 
 Confira as condições vigentes do plano da Vercel antes de publicar.
 

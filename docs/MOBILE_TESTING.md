@@ -1,19 +1,24 @@
 # Validação em aparelho real (iPhone / Safari)
 
-Nada neste projeto foi validado ainda em iPhone real. Este roteiro serve para registrar o resultado. Anote o modelo
+**Registro (2026-12-17, v0.9.0-beta):** o responsável validou a beta manualmente no desktop e num **iPhone 14** e
+considerou a experiência satisfatória para uma primeira versão. Não foram registrados a versão do iOS, o navegador nem o
+resultado item a item: **não se afirma que todos os cenários abaixo foram testados.** Testes futuros devem preencher o
+roteiro completo.
+
+Este roteiro serve para registrar o resultado. Anote o modelo
 do aparelho, a versão do iOS e o navegador, e marque cada item como **ok**, **falhou** ou **não testado**. O resultado
 vai para `docs/PROGRESS.md`.
 
 ## Preparação
 
-**Opção A — deploy da Vercel (recomendada, v0.9.0-beta).** HTTPS real, com os mesmos cabeçalhos de produção:
+**Opção A — Vercel (recomendada).** HTTPS real, com os cabeçalhos de produção:
 
-1. Abra no Safari a prévia privada:
-   <https://jetepubplayer-q65171jyy-samuel-farias-projects-e9497cd4.vercel.app> (o endereço de cada nova prévia fica em
-   `docs/PROGRESS.md`). A Vercel pede login: entre com a conta da Vercel dona do projeto (a mesma do PC, "Continue
-   with GitHub").
-2. Confira no rodapé "JetEpubPlayer 0.9.0-beta" e o link "Código-fonte desta versão". A prévia tem os **três motores**
-   (o Pocket TTS fica desligado só na produção pública).
+- **Produção pública:** <https://jetepubplayer.vercel.app> (Kokoro e voz do navegador; sem login).
+- **Prévia privada do responsável** (três motores, com Pocket TTS): o endereço da prévia mais recente aparece em
+  `npx vercel ls jetepubplayer` (linha "Preview") ou no painel da Vercel. A Vercel pede login com a conta dona do
+  projeto ("Continue with GitHub"). O endereço não é publicado no repositório.
+
+Confira no rodapé "JetEpubPlayer 0.9.0-beta" e o link "Código-fonte desta versão".
 
 **Opção B — PC na rede local** (para testar alterações ainda não publicadas):
 
@@ -39,7 +44,7 @@ Em ambos:
 | 5 | Kokoro: fluidez | Ouvir 3 min a 1x | Anote se há pausas entre trechos e se aparece o aviso de "limite" |
 | 6 | Kokoro: 1,5x e 2x | Mudar a velocidade tocando | Velocidade muda sem recomeçar; anote pausas |
 | 7 | Kokoro: cache | Recarregar a página, Play | Não baixa de novo; começa mais rápido |
-| 8 | Pocket TTS | Motor Pocket → Play, ouvir 2 min; depois trocar cada uma das 6 vozes | Baixa ~130 MB + ~6 MB por voz. Anote se carrega, o tempo até o 1º áudio e as pausas. É provável que não acompanhe o tempo real. Na produção pública a opção não aparece (intencional) |
+| 8 | Pocket TTS (só na prévia privada ou opção B) | Motor Pocket → Play, ouvir 2 min; depois trocar cada uma das 6 vozes | Baixa ~130 MB + ~6 MB por voz. Anote se carrega, o tempo até o 1º áudio e as pausas. É provável que não acompanhe o tempo real. Na produção pública a opção não aparece (intencional) |
 | 9 | Pausa/retomada | Pausar e retomar no Kokoro | Retoma do ponto exato do áudio |
 | 10 | ±15 s e capítulos | Usar os botões | Pula sem fila duplicada |
 | 11 | Volume | Controle de volume | No iOS o controle fica desabilitado com aviso; use os botões do aparelho |
