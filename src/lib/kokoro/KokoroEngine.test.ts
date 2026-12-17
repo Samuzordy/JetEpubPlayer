@@ -15,8 +15,11 @@ class FakeWorker implements WorkerLike {
   loadOk() {
     this.emit({ type: 'loaded', id: this.loadMsg().id, info: { device: 'wasm', presetId: 'wasm-q8', threads: 1, crossOriginIsolated: false, modelBytes: 1, modelFromCache: false, totalMs: 5, stageMs: {} } });
   }
-  audio(id: number, seconds = 1) {
-    this.emit({ type: 'audio', id, audio: new Float32Array(24000 * seconds), sampleRate: 24000, phonemes: 'abc', dropped: [], truncated: false, phonemizeMs: 10, inferenceMs: 490 });
+  audio(id: number, seconds = 1, inferenceMs = 490) {
+    this.samples(id, new Float32Array(24000 * seconds), inferenceMs);
+  }
+  samples(id: number, audio: Float32Array, inferenceMs = 490) {
+    this.emit({ type: 'audio', id, audio, sampleRate: 24000, phonemes: 'abc', dropped: [], truncated: false, phonemizeMs: 10, inferenceMs });
   }
 }
 
@@ -263,7 +266,7 @@ describe('KokoroEngine: player e buffer (etapa 2)', () => {
     expect(at1x).toBeGreaterThanOrEqual(2);
     expect(at1x).toBeLessThan(upcoming.length); // nunca o livro inteiro
     expect(at2x).toBeGreaterThan(at1x);
-    expect(at2x).toBeLessThanOrEqual(12);
+    expect(at2x).toBeLessThanOrEqual(8);
     expect(fast.engine.getState().buffer).toMatchObject({ readyAhead: 0, pending: at2x });
   });
 
@@ -351,7 +354,7 @@ describe('KokoroEngine: player e buffer (etapa 2)', () => {
       await flush();
     }
     engine.prefetch(['fim'], OPTS);
-    expect(engine.getState().buffer!.cachedSeconds).toBeLessThanOrEqual(300);
+    expect(engine.getState().buffer!.cachedSeconds).toBeLessThanOrEqual(180);
     engine.releaseBuffer();
     const before = gens(worker).length;
     engine.prefetch(['t44'], OPTS);
@@ -372,5 +375,97 @@ describe('KokoroEngine: player e buffer (etapa 2)', () => {
     audio.playing!.onError('not-allowed');
     expect(onInterrupt).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledWith('not-allowed');
+  });
+});
+
+describe('KokoroEngine: fluidez (etapa 2.1)', () => {
+  async function ready() {
+    const ctx = setup();
+    void ctx.engine.load();
+    ctx.worker.loadOk();
+    await flush();
+    return ctx;
+  }
+  /** voz: 200 ms de silêncio + `toneMs` de som + 450 ms de silêncio (como o Kokoro). */
+  function speech(toneMs: number) {
+    const n = (ms: number) => Math.round(24 * ms);
+    const a = new Float32Array(n(200) + n(toneMs) + n(450));
+    for (let i = 0; i < n(toneMs); i++) a[n(200) + i] = 0.3 * Math.sin(i / 5);
+    return a;
+  }
+
+  it('remove o silêncio excedente do modelo e informa a duração já cortada', async () => {
+    const { worker, audio, engine } = await ready();
+    const onStart = vi.fn();
+    engine.speak('Uma frase.', OPTS, { onStart });
+    await flush();
+    worker.samples(worker.generates()[0]!.id, speech(2000));
+    await flush();
+    const duration = onStart.mock.calls[0]![0].duration as number;
+    expect(duration).toBeCloseTo(2 + 0.04 + 0.28, 1);
+    expect(audio.playing!.wav.size).toBeLessThan(44 + 2 * 24000 * 2.65);
+    expect(engine.getState().metrics.at(-1)!.trimmedMs).toBeGreaterThan(300);
+  });
+
+  it('início a frio: bloco curto seguido de bloco longo espera o próximo antes de tocar', async () => {
+    const { worker, audio, engine } = await ready();
+    engine.speak('Ou então...', OPTS, {});
+    engine.prefetch(['P'.repeat(240)], OPTS);
+    await flush();
+    const [cur, next] = worker.generates();
+    worker.audio(cur!.id, 1, 900); // 1 s de áudio gerado em ~0,9 s → o próximo (~17 s) levaria ~15 s
+    await flush();
+    expect(audio.playing).toBeNull(); // ainda sem tocar: só 1 s de folga
+    worker.audio(next!.id, 17);
+    await flush();
+    await flush();
+    expect(audio.playing).not.toBeNull();
+  });
+
+  it('início a frio com folga suficiente toca imediatamente; trecho pré-gerado nunca espera', async () => {
+    const { worker, audio, engine } = await ready();
+    engine.speak('A'.repeat(200), OPTS, {});
+    engine.prefetch(['Curta.'], OPTS);
+    await flush();
+    const [cur] = worker.generates();
+    worker.audio(cur!.id, 14, 3000);
+    await flush();
+    await flush();
+    expect(audio.playing).not.toBeNull();
+    // o próximo ainda está em geração; mas o atual (pré-gerado) não espera nada
+    const second = vi.fn();
+    engine.prefetch(['B'.repeat(240)], OPTS);
+    engine.speak('A'.repeat(200), OPTS, { onStart: second });
+    await flush();
+    await flush();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('início a frio estima o próximo bloco pela fala medida no clipe, não pelo padrão de 0,07 s/caractere', async () => {
+    // caso medido no Chrome (CPU, 1x): 128 caracteres → 7,4 s de áudio em 5,6 s; próximo com 113 caracteres
+    const { worker, audio, engine } = await ready();
+    engine.speak('C'.repeat(128), OPTS, {});
+    engine.prefetch(['D'.repeat(113)], OPTS);
+    await flush();
+    const [cur] = worker.generates();
+    worker.audio(cur!.id, 7.4, 5600);
+    await flush();
+    await flush();
+    expect(audio.playing).not.toBeNull(); // toca já: o próximo (~5 s de geração) fica pronto bem antes do fim
+  });
+
+  it('cancelar durante a espera do buffer inicial não toca nada', async () => {
+    const { worker, audio, engine } = await ready();
+    engine.speak('Ou então...', OPTS, {});
+    engine.prefetch(['P'.repeat(240)], OPTS);
+    await flush();
+    const [cur, next] = worker.generates();
+    worker.audio(cur!.id, 1, 900);
+    await flush();
+    engine.cancel();
+    worker.audio(next!.id, 17);
+    await flush();
+    await flush();
+    expect(audio.playing).toBeNull();
   });
 });

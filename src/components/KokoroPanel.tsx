@@ -32,9 +32,11 @@ type Props = {
   bookLanguage?: string;
   /** Troca de preset bloqueada durante a reprodução (reinicia o worker). */
   presetLocked: boolean;
+  /** Trocas de trecho em que faltou áudio (Narrator). */
+  underruns: number;
 };
 
-export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, presetLocked }: Props) {
+export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, presetLocked, underruns }: Props) {
   const preset = KOKORO_PRESETS.find((p) => p.id === state.presetId)!;
   const last = state.metrics.at(-1);
   const summary = summarize(state.metrics);
@@ -114,6 +116,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
               Último trecho: {last.chars} caracteres → {fmt(last.audioSec, 1)} s de áudio (gerado a {fmt(last.speed, 2)}x) · geração{' '}
               {fmt(last.phonemizeMs + last.inferenceMs)} ms (fonemas {fmt(last.phonemizeMs)} ms) · RTF {fmt(last.rtf, 2)} ·
               latência {fmt(last.latencyMs)} ms{last.prefetched ? ' (pré-gerado)' : ''}
+              {last.trimmedMs > 0 && ` · silêncio do modelo removido: ${fmt(last.trimmedMs)} ms`}
               {last.dropped.length > 0 && ` · símbolos descartados: ${last.dropped.join(' ')}`}
             </p>
           )}
@@ -126,6 +129,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
           {state.load !== undefined && (
             <p>Carga de geração na velocidade atual: {fmt(state.load * 100)}% do tempo de reprodução (acima de ~90% podem ocorrer pausas)</p>
           )}
+          <p>Faltas de áudio entre trechos nesta reprodução: {underruns}</p>
           {buffer && (
             <p>
               Buffer: {buffer.readyAhead} trecho(s) prontos à frente ({fmt(buffer.readySeconds, 1)} s; alvo {fmt(buffer.targetSeconds)} s) ·{' '}

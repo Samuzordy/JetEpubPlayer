@@ -8,6 +8,8 @@ import { loadEspeak } from './espeak';
 import { phonemizeWith, type EspeakIpa } from './phonemize';
 import type { FromWorker, LoadInfo, LoadStage, ToWorker } from './protocol';
 import { styleForLength, tokenizePhonemes } from './tokenize';
+import { pauseTargetsFor, trimSilence } from '../audio/silence';
+import { splitLong } from '../text/segment';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -142,14 +144,42 @@ async function getVoice(name: string): Promise<Float32Array> {
   return voice;
 }
 
-async function handleGenerate(id: number, text: string, voice: string, speed: number) {
+type Synth = { audio: Float32Array; phonemes: string; dropped: string[]; truncated: boolean; phonemizeMs: number; inferenceMs: number };
+
+/**
+ * Gera o áudio de um texto. Se os fonemas passarem do limite do modelo (510; ex.: números por extenso),
+ * divide o texto em pontuação/espaço e concatena os pedaços, em vez de truncar (o que cortaria palavras).
+ */
+async function synthesize(text: string, voice: string, speed: number, depth = 0): Promise<Synth> {
   if (!session || !ort || !espeak) throw new Error('Modelo Kokoro não carregado.');
   const t0 = performance.now();
   const phonemes = phonemizeWith(espeak, text);
   const { ids, dropped, truncated } = tokenizePhonemes(phonemes);
   const t1 = performance.now();
+  if (truncated && depth < 4) {
+    const pieces = splitLong(text, Math.ceil(text.length / 2) + 10);
+    if (pieces.length > 1) {
+      const parts: Synth[] = [];
+      for (const piece of pieces) parts.push(await synthesize(piece, voice, speed, depth + 1));
+      // Junta os pedaços com as mesmas pausas de fronteira usadas entre blocos (sem silêncio extra do modelo).
+      const trimmed = parts.map((p, i) => trimSilence(p.audio, KOKORO_SAMPLE_RATE, pauseTargetsFor(pieces[i]!)).samples);
+      const audio = new Float32Array(trimmed.reduce((n, a) => n + a.length, 0));
+      let offset = 0;
+      for (const a of trimmed) {
+        audio.set(a, offset);
+        offset += a.length;
+      }
+      return {
+        audio,
+        phonemes: parts.map((p) => p.phonemes).join(' '),
+        dropped: parts.flatMap((p) => p.dropped),
+        truncated: parts.some((p) => p.truncated),
+        phonemizeMs: parts.reduce((n, p) => n + p.phonemizeMs, t1 - t0),
+        inferenceMs: parts.reduce((n, p) => n + p.inferenceMs, 0),
+      };
+    }
+  }
   const style = styleForLength(await getVoice(voice), ids.length);
-  if (cancelled.delete(id)) return post({ type: 'cancelled', id });
   const t2 = performance.now();
   const output = await session.run({
     input_ids: new ort.Tensor('int64', BigInt64Array.from(ids, (n) => BigInt(n)), [1, ids.length]),
@@ -159,21 +189,13 @@ async function handleGenerate(id: number, text: string, voice: string, speed: nu
   const waveform = output[session.outputNames[0]!];
   if (!waveform) throw new Error('Saída do modelo vazia.');
   const audio = new Float32Array(waveform.data as Float32Array); // cópia transferível
-  const inferenceMs = performance.now() - t2;
-  post(
-    {
-      type: 'audio',
-      id,
-      audio,
-      sampleRate: KOKORO_SAMPLE_RATE,
-      phonemes,
-      dropped,
-      truncated,
-      phonemizeMs: t1 - t0,
-      inferenceMs,
-    },
-    [audio.buffer],
-  );
+  return { audio, phonemes, dropped, truncated, phonemizeMs: t1 - t0, inferenceMs: performance.now() - t2 };
+}
+
+async function handleGenerate(id: number, text: string, voice: string, speed: number) {
+  if (cancelled.delete(id)) return post({ type: 'cancelled', id });
+  const r = await synthesize(text, voice, speed);
+  post({ type: 'audio', id, sampleRate: KOKORO_SAMPLE_RATE, ...r }, [r.audio.buffer]);
 }
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

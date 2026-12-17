@@ -15,9 +15,17 @@ import {
 import { Narrator, type NarratorSnapshot } from './lib/speech/Narrator';
 import { pickVoice, type Voice } from './lib/speech/SpeechEngine';
 import { WebSpeechEngine } from './lib/speech/WebSpeechEngine';
+import { groupIntoBlocks, mapUnitIndex, sentenceUnits, type Unit } from './lib/text/blocks';
 import { segmentParagraphs } from './lib/text/segment';
 
-type LoadedBook = Omit<ParsedBook, 'cover'> & { segments: string[][]; coverUrl?: string; coverType?: string };
+const unitTexts = (units: Unit[][]) => units.map((c) => c.map((u) => u.text));
+
+type LoadedBook = Omit<ParsedBook, 'cover'> & {
+  /** Unidades de narração por motor: frases (Web Speech) e blocos de frases (Kokoro). */
+  units: Record<EngineKind, Unit[][]>;
+  coverUrl?: string;
+  coverType?: string;
+};
 type EngineKind = 'kokoro' | 'webspeech';
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const; // D05: máximo 2x
@@ -59,8 +67,8 @@ export default function App() {
   const activeVoice = pickVoice(voices, voiceId || undefined, book?.language);
   const playing = snap.status === 'playing';
   const chapter = book?.chapters[snap.chapterIndex];
-  const chapterCount = book?.segments.length ?? 0;
-  const segmentCount = book?.segments[snap.chapterIndex]?.length ?? 0;
+  const chapterCount = book?.chapters.length ?? 0;
+  const segmentCount = book?.units[engineKind][snap.chapterIndex]?.length ?? 0;
 
   useEffect(() => webSpeech.onVoicesChanged(() => setVoices(webSpeech.getVoices())), [webSpeech]);
   useEffect(() => () => narrator.stop(), [narrator]);
@@ -142,11 +150,13 @@ export default function App() {
       // Carregado sob demanda: EPUB.js e dependências só baixam ao importar um livro.
       const { parseEpubFile } = await import('./lib/epub/parseEpub');
       const { cover, ...parsed } = await parseEpubFile(file);
-      const segments = parsed.chapters.map((c) =>
-        segmentParagraphs(c.paragraphs, { locale: parsed.language }).map((s) => s.text),
-      );
-      narrator.load(segments);
-      setBook({ ...parsed, segments, coverUrl: cover && URL.createObjectURL(cover), coverType: cover?.type });
+      const sentences = parsed.chapters.map((c) => segmentParagraphs(c.paragraphs, { locale: parsed.language }));
+      const units: Record<EngineKind, Unit[][]> = {
+        webspeech: sentences.map(sentenceUnits),
+        kokoro: sentences.map((c) => groupIntoBlocks(c)),
+      };
+      narrator.load(unitTexts(units[engineKind]));
+      setBook({ ...parsed, units, coverUrl: cover && URL.createObjectURL(cover), coverType: cover?.type });
     } catch (err) {
       setBook(null);
       narrator.load([]);
@@ -166,8 +176,16 @@ export default function App() {
   }
 
   function selectEngine(kind: EngineKind) {
+    if (kind === engineKind) return;
     setEngineKind(kind);
     narrator.setEngine(kind === 'kokoro' ? kokoro : webSpeech);
+    if (book) {
+      // Cada motor tem sua segmentação: converte a posição pela frase da base.
+      const { chapterIndex, segmentIndex } = narrator.getSnapshot();
+      const from = book.units[engineKind][chapterIndex] ?? [];
+      const to = book.units[kind][chapterIndex] ?? [];
+      narrator.load(unitTexts(book.units[kind]), { chapterIndex, segmentIndex: mapUnitIndex(from, segmentIndex, to) });
+    }
     applyVoice(kind);
   }
 
@@ -203,7 +221,8 @@ export default function App() {
       const p = kokoroState.progress;
       const pct = p && p.total > 0 ? ` ${Math.round((p.loaded / p.total) * 100)}%` : '';
       statusDetail = ` · carregando o modelo…${pct}`;
-    } else statusDetail = isKokoro ? ' · gerando áudio…' : ' · iniciando a fala…';
+    } else if (!isKokoro) statusDetail = ' · iniciando a fala…';
+    else statusDetail = snap.audioConfirmed ? ' · aguardando áudio (gerando o próximo trecho)…' : ' · preparando o áudio…';
   }
 
   return (
@@ -278,7 +297,7 @@ export default function App() {
             onNextChapter={() => narrator.nextChapter()}
           />
 
-          <p role="status" className="status">
+          <p role="status" className={playing && snap.buffering ? 'status buffering' : 'status'}>
             {STATUS_LABEL[snap.status]}
             {statusDetail}
             {isKokoro ? ' · Kokoro' : ' · voz do navegador'} · {rateLabel(rate)}
@@ -363,6 +382,7 @@ export default function App() {
             onFallback={() => selectEngine('webspeech')}
             bookLanguage={book?.language}
             presetLocked={playing}
+            underruns={snap.underruns}
           />
         ) : (
           <div className="engine-panel">

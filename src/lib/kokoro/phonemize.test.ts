@@ -39,6 +39,16 @@ describe('fonemização pt-BR com espeak-ng real', () => {
 
   const p = (t: string) => phonemizeWith(espeak, t);
 
+  it('blocos literários de até 240 caracteres ficam abaixo de 510 fonemas; números longos podem passar (o worker divide)', () => {
+    const literario =
+      'Quando chegámos à esquina, olhei para a outra rua, e vi, à distância, a mesma senhora. Ou então... Tal haveria que nem levasse meias. Mas eu as via com elas. Dali em diante, até o seminário, não vi mulher na rua.';
+    expect(literario.length).toBeLessThanOrEqual(240);
+    expect(tokenizePhonemes(p(literario)).truncated).toBe(false);
+    expect(tokenizePhonemes(p(literario)).ids.length).toBeLessThan(400);
+    const numeros = Array.from({ length: 12 }, (_, i) => `${1847 + i * 13}`).join(', ') + ' e 1999.';
+    expect(tokenizePhonemes(p(numeros + ' ' + numeros)).truncated).toBe(true);
+  });
+
   it('produz fonemas de português brasileiro (não de inglês)', () => {
     expect(p('Era uma manhã fria em São Paulo.')).toBe('ˌɛɾæ ˌumæ mɐ̃ɲˈɐ̃ frˈiæ ˈAŋ sɐ̃ʊ̃ pˈWlʊ.');
   });

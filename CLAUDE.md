@@ -38,7 +38,7 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
 - Hospedagem estática na Vercel. Sem servidor, autenticação ou sincronização em nuvem no MVP.
 - Validar versões compatíveis das dependências no ambiente; manter lockfile versionado.
 
-Fluxo: arquivo local → validação → metadados e spine → texto sanitizado → segmentos → fila de síntese (Kokoro: fonemas → tokens → ONNX → PCM → Web Audio, com pré-geração do próximo trecho; ou Web Speech) → controles e persistência.
+Fluxo: arquivo local → validação → metadados e spine → texto sanitizado → segmentos → fila de síntese (Kokoro: blocos de frases → fonemas → tokens → ONNX → PCM → corte do silêncio excedente → WAV → `<audio>`, com buffer adaptativo à frente; ou Web Speech, frase a frase) → controles e persistência.
 
 ## 4. MVP — requisitos funcionais
 | ID | Requisito | Aceite |
@@ -61,7 +61,8 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 
 ## 5. Motor de narração — ponto crítico
 - Criar uma abstração `SpeechEngine` para desacoplar a interface da implementação Web Speech.
-- Dividir texto em segmentos curtos, preferencialmente por frases com `Intl.Segmenter` quando disponível; fallback por pontuação e tamanho. Evitar segmentos enormes e preservar parágrafos, acentos e ordem.
+- Dividir texto em segmentos curtos, preferencialmente por frases com `Intl.Segmenter` quando disponível; fallback por pontuação e tamanho (≤ 200 caracteres). Evitar segmentos enormes e preservar parágrafos, acentos e ordem. Essa segmentação por frases é a base estável da posição.
+- Unidades de narração por motor (`src/lib/text/blocks.ts`): Web Speech fala uma frase por vez; o Kokoro fala blocos de frases consecutivas (até 240 caracteres, dentro do parágrafo; uma fala curta terminada em pontuação pode continuar no parágrafo seguinte; títulos sem pontuação ficam isolados). Ao trocar de motor, a posição é convertida pela frase da base (`mapUnitIndex`).
 - Falar um segmento por vez. Ao receber `onend`, avançar para o próximo; ao concluir capítulo, avançar para o seguinte. Ao concluir livro, parar.
 - Manter cursor estável `(chapterIndex, segmentIndex)`; salvar ao avançar, pausar e mudar posição.
 - Estados: idle, loading, ready, playing, paused, ended, error. Tratar callbacks tardios usando identificador de geração; invalidar eventos antigos ao cancelar ou trocar de livro/voz/posição.
@@ -74,7 +75,9 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 ### 5.1 Kokoro (Etapas 1.1 e 2)
 - Código em `src/lib/kokoro/`. A geração roda num Web Worker (fonemização + inferência). O áudio é convertido em WAV e toca num único elemento `<audio>` (`mediaElementOutput.ts`): pausa exata, busca, playbackRate com tom preservado, Media Session e melhor chance de tocar em segundo plano. O `KokoroEngine` implementa `SpeechEngine` com capacidades declaradas (`capabilities`).
 - O modelo é carregado sob demanda (botão ou primeiro Play), com progresso por etapa e nunca duas vezes; o Play desbloqueia o elemento de áudio de forma síncrona (iOS).
-- Buffer adaptativo: o Narrator informa os próximos 16 trechos e o motor gera só o necessário para 15–60 s de reprodução à frente (mais quando a carga medida se aproxima do limite), entre 2 e 12 trechos, com teto de ~300 s de áudio em memória (~14 MB). Pedidos fora da janela são cancelados. O worker cede ao event loop antes de cada operação, para que os cancelamentos tenham efeito imediato (a inferência WASM bloqueia a thread).
+- Fluidez (Etapa 2.1): o Kokoro coloca ~200 ms de silêncio no início e ~300–450 ms no fim de cada áudio; somados, davam ~500–700 ms entre trechos (quase o dobro das pausas naturais). `src/lib/audio/silence.ts` reduz só o excesso para pausas-alvo conforme o fim do texto (40 ms antes; 280 ms após fim de frase, 140 ms após vírgula/travessão, 200 ms sem pontuação), com limiar baixo, margem e fades; nunca acrescenta silêncio nem corta som. Blocos que passam de 510 fonemas (ex.: números por extenso) são divididos no worker e concatenados, nunca truncados.
+- Início a frio (play, busca, troca de voz): só começa a tocar quando o áudio pronto cobre com folga (25%) a geração estimada do próximo bloco (espera máxima de 20 s).
+- Buffer adaptativo: o Narrator informa os próximos 16 trechos e o motor gera só o necessário para 20–60 s de reprodução à frente (mais quando a carga medida se aproxima do limite), entre 2 e 8 blocos, com teto de ~180 s de áudio em memória (~8,6 MB). Pedidos fora da janela são cancelados. O worker cede ao event loop antes de cada operação, para que os cancelamentos tenham efeito imediato (a inferência WASM bloqueia a thread).
 - Carga de geração = tempo gerando ÷ tempo tocando na velocidade atual; acima de 90% (ou com pausas observadas entre trechos) a interface mostra um aviso discreto.
 - Presets: `wasm-q8` (padrão, ~88 MB) e `webgpu-fp32` (~310 MB). WebGPU e multithread exigem contexto seguro (HTTPS ou localhost) e isolamento de origem.
 - A fonemização precisa seguir o misaki `EspeakG2P` v1.0: espeak-ng `pt-br` com tonicidade, pontuação preservada, E2M para pares ligados, remoção de `^`/`-` e flags de idioma. Qualquer mudança deve manter `phonemize.test.ts` verde.
@@ -104,7 +107,7 @@ type Preferences = {
   voiceURI?: string;
 };
 ```
-Definir versão do esquema IndexedDB e tratamento de quota/erros. Derivar capítulos/segmentos de forma determinística ao reabrir o arquivo. Caso o algoritmo de segmentação mude, versionar a posição ou fornecer fallback seguro. Não afirmar que os arquivos estarão disponíveis em outro navegador/dispositivo. Limpar dados do navegador pode apagar biblioteca e progresso.
+`segmentIndex` é o índice da frase da segmentação base (não o bloco do Kokoro), para sobreviver à troca de motor e a mudanças no tamanho dos blocos. Definir versão do esquema IndexedDB e tratamento de quota/erros. Derivar capítulos/segmentos de forma determinística ao reabrir o arquivo. Caso o algoritmo de segmentação mude, versionar a posição ou fornecer fallback seguro. Não afirmar que os arquivos estarão disponíveis em outro navegador/dispositivo. Limpar dados do navegador pode apagar biblioteca e progresso.
 
 ## 7. Interface
 Tela única, sem estética elaborada: botão importar, biblioteca local, título/autor/capa, seletor de capítulo, trecho atual, progresso, anterior/play-pause/próximo, velocidade, volume e voz. Layout mobile-first. Exibir indicação de que a narração é sintetizada, mensagens de erro e aviso sobre tela bloqueada no iOS. Acessibilidade: foco visível, controles rotulados, teclado, contraste e botões com área de toque adequada.

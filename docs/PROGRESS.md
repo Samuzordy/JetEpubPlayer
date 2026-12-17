@@ -4,6 +4,119 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 2.1 — Fluidez da narração (2026-12-16)
+
+**Status:** implementada; testes automatizados e medições em navegador real automatizado (Chrome 158 desktop,
+headless, neste PC) executados. **Pendente:** validação auditiva humana, teste em iPhone real e confirmação da licença.
+**Nada foi publicado.**
+
+### Diagnóstico (antes das mudanças)
+Medido com Playwright no Chrome, capturando o **som efetivamente tocado** (`AudioContext` +
+`createMediaElementSource`, envelope RMS em janelas de 10 ms, silêncio = RMS < 0,01) e o áudio bruto de cada
+trecho na saída do worker. Texto: *Dom Casmurro* (Machado de Assis, Project Gutenberg #55752, domínio público nos
+EUA; usado só localmente, fora do repositório), capítulo "Convivas de boa memoria": diálogos com travessão, frases
+curtas e parágrafos longos.
+
+| Pergunta | Resposta medida |
+|---|---|
+| O buffer esvaziava? | **Não.** 0 faltas de áudio em todas as configurações (CPU e GPU; 1x, 1,5x, 2x). Carga 31–64%. |
+| O Kokoro usava a segmentação da Web Speech? | **Sim.** Os mesmos segmentos de frase (≤ 200 caracteres): média de 84 caracteres, cerca de 5 s de áudio por trecho. |
+| Latência real da troca de trecho | `ended` → `playing` levava 8–10 ms em média (máx. 21 ms). |
+| Silêncio do próprio Kokoro | Cerca de 205 ms no início e cerca de 280 ms no fim de cada trecho (p90 de 220/330 ms; o fim chega a 460 ms). |
+| A geração era paralela à reprodução? | **Sim.** Worker separado, com 7–10 trechos prontos à frente durante a reprodução. |
+| Pausa natural, silêncio do modelo ou espera de processamento? | Pausas de pontuação dentro de um trecho: cerca de 300 ms. Junções entre trechos: **cerca de 494 ms** (p90 562, máx. 720), quase todas vindas do silêncio do modelo (fim + início). Espera de processamento: 0. |
+| Por que os testes anteriores davam 15–46 ms? | Mediam apenas o intervalo entre eventos do elemento `<audio>` (fim de um WAV → início do próximo). O silêncio está **dentro** dos WAVs, então só aparece medindo o som. |
+
+Conclusão: a sensação de pausas excessivas vinha do silêncio embutido no começo e no fim de cada áudio, somado a
+cada ~5 s por causa dos trechos curtos. Não vinha de falta de buffer.
+
+### Mudanças
+1. **Corte do silêncio excedente** (`src/lib/audio/silence.ts`, aplicado no thread principal antes de gerar o WAV).
+   - Mantém pausas-alvo conforme o fim do texto: 40 ms no início; no fim, 280 ms após fim de frase (`. ! ? … : ;`), 140 ms após vírgula ou travessão e 200 ms sem pontuação (títulos).
+   - Limiar baixo (RMS 0,004 em janelas de 5 ms) e fades de 5 ms. Nunca acrescenta silêncio nem remove som acima do limiar.
+2. **Segmentação independente por motor** (`src/lib/text/blocks.ts`).
+   - A segmentação por frases continua sendo a base da posição.
+   - A Web Speech fala uma frase por vez.
+   - O Kokoro fala **blocos de frases consecutivas** de até 240 caracteres, dentro do parágrafo. Uma fala curta (< 80 caracteres) terminada em `. ! ? …` pode continuar no parágrafo seguinte, o que junta diálogos curtos. Títulos sem pontuação ficam isolados.
+   - Na troca de motor, a posição é convertida pela frase da base (`mapUnitIndex`). Verificado no Chrome: bloco 3/360 → frase 3/717 → bloco 3/360.
+3. **Sem truncamento**: o maior bloco real teve 285 fonemas, abaixo do limite de 510. Se um bloco passar de 510 (por exemplo, números por extenso), o worker o divide, gera as partes e as concatena, em vez de truncar.
+4. **Buffer inicial pela capacidade do dispositivo.**
+   - No início a frio (play, busca, troca de voz), o primeiro trecho só toca quando sua duração cobre com 25% de folga a geração estimada do próximo bloco, por no máximo 20 s.
+   - A estimativa usa a velocidade de geração medida e a duração por caractere do próprio clipe (cerca de 0,06 s, contra o padrão de 0,07, que fazia esperar sem necessidade).
+5. **Buffer adaptativo mais enxuto**: 20–60 s à frente (antes 15–60), 2–8 blocos (antes 2–12), teto de cerca de 180 s de áudio em memória (antes 300 s, cerca de 14 MB).
+6. **Interface**.
+   - Estado de buffering explícito com indicador animado (respeita `prefers-reduced-motion`): "preparando o áudio…" no início e "aguardando áudio (gerando o próximo trecho)…" em uma falta real.
+   - As métricas técnicas mostram o silêncio removido e as faltas de áudio da sessão.
+
+### Antes × depois (Chrome 158 headless, este PC; mesmo capítulo e voz `pf_dora`)
+"Junção" é o silêncio audível ≥ 150 ms entre o fim de um trecho e o início do seguinte. "Pausa interna" é o silêncio
+≥ 150 ms dentro de um trecho, ou seja, pausas naturais de pontuação.
+
+| Config. | Duração | 1º áudio | Caract./trecho | Duração/trecho | Faltas de áudio | Junção média (p90 / máx.) | Pausa interna média | Silêncio total | Carga | Áudio em memória | Heap JS |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| CPU 1x antes | 3 min | 6,2 s | 84 | 5,05 s | 0 | 494 ms (562 / 720) | 309 ms | 15,0% | 64% | 196 s ≈ 9,0 MB | 10,0 MB |
+| CPU 1x depois | **10 min** | 6,4–7,0 s¹ | 165 | 9,53 s | **0** | **326 ms** (389 / 491) | 345 ms | 11,8% | 75% | 169 s ≈ 7,7 MB | 13,3 MB |
+| CPU 1,5x antes | 3 min | 4,7 s | 82 | 3,33 s² | 0 | 379 ms (472 / 539) | 241 ms | 15,4% | 61% | 129 s ≈ 5,9 MB | 8,2 MB |
+| CPU 1,5x depois | 3 min | 9,0 s³ | 155 | 6,01 s² | **0** | **272 ms** (360 / 411) | 262 ms | 11,5% | 70% | 175 s ≈ 8,0 MB | 13,6 MB |
+| CPU 2x antes | 3 min | 4,5 s | 85 | 3,01 s² | 0 | 342 ms (419 / 486) | 236 ms | 14,4% | 62% | 120 s ≈ 5,5 MB | 10,1 MB |
+| CPU 2x depois | 3 min | 4,9 s³ | 155 | 5,31 s² | **0** | **259 ms** (341 / 419) | 235 ms | 10,1% | 64% | 180 s ≈ 8,2 MB | 9,3 MB |
+| GPU 1x antes | 2 min | 9,7 s | 83 | 5,02 s | 0 | 491 ms (565 / 709) | 301 ms | 15,5% | 31% | 136 s ≈ 6,2 MB | 9,8 MB |
+| GPU 1x depois | 2 min | 7,5 s³ | 165 | 9,44 s | **0** | **358 ms** (450 / 501) | 335 ms | 11,9% | 34% | 148 s ≈ 6,8 MB | 11,4 MB |
+| GPU 1,5x depois | 2 min | 6,6 s | — | — | **0** | **286 ms** (371 / 411) | 256 ms | — | 35% | — | 12,8 MB |
+| GPU 2x antes | 2 min | 4,9 s | 83 | 2,94 s² | 0 | 346 ms (429 / 488) | 223 ms | 14,4% | 42% | 107 s ≈ 4,9 MB | 11,9 MB |
+| GPU 2x depois | 2 min | 4,7 s³ | 162 | 5,55 s² | **0** | **254 ms** (342 / 352) | 227 ms | 10,3% | 39% | 146 s ≈ 6,7 MB | 8,2 MB |
+
+¹ Com a estimativa corrigida do item 4 (duas medições de 2 min: 6,4 s e 7,0 s). A primeira versão da espera inicial,
+com 0,07 s/caractere, dava 12,7 s na medição de 10 min.
+² Duração do áudio gerado já na velocidade escolhida.
+³ Medido antes da correção do item 4, que só reduz esperas. O 1º áudio inclui carregar o modelo do cache, cerca de 2,7 s.
+
+Em todas as execuções "depois": **0 trechos truncados, 0 irregularidades na sequência** (cada trecho narrado é o
+seguinte do anterior: nenhum pulado nem repetido), 0 erros no console, troca de trecho em 8–13 ms.
+
+Leitura dos números:
+- As junções passaram a ter a duração das pausas naturais de pontuação (antes eram cerca de 60% mais longas), e há metade das junções, porque os blocos são maiores.
+- As pausas internas não foram alteradas: o corte só atua nas bordas do áudio.
+- Custo: blocos maiores elevam um pouco a carga de geração na CPU (64% → 75% em 1x na medição de 10 min; 63% nas de 2 min), ainda longe do aviso de 90%.
+- A memória de áudio fica abaixo do teto de 180 s (cerca de 8,2 MB).
+
+### Arquivos
+- Novos: `src/lib/audio/silence.ts` (+ teste), `src/lib/text/blocks.ts` (+ teste).
+- Alterados:
+  - `src/lib/kokoro/KokoroEngine.ts`: corte, espera inicial, limites;
+  - `src/lib/kokoro/kokoro.worker.ts`: divisão acima de 510 fonemas;
+  - `src/App.tsx`: unidades por motor, mapeamento na troca, estado de buffering;
+  - `src/components/KokoroPanel.tsx`, `src/styles.css`;
+  - testes do motor e da fonemização;
+  - `CLAUDE.md` (§3, §5, §5.1).
+
+### Testes
+- **Automatizados:** `npm run test` → 10 arquivos, **118 testes**, todos passando (100 da Etapa 2 + 18 novos):
+  - corte de silêncio: alvos, nunca acrescentar, nunca cortar som, clipe todo silencioso;
+  - blocos: limite, parágrafos, falas curtas, títulos, frase longa, mapeamento de ida e volta;
+  - fonemização: bloco literário de 240 caracteres abaixo de 510 fonemas;
+  - motor: duração após o corte, espera inicial (bloco longo à frente, folga suficiente, trecho pré-gerado, cancelamento durante a espera, estimativa pela fala medida), limites de 8 blocos e 180 s.
+- `npm run lint` e `npm run build` limpos.
+- **Navegador real automatizado:** as medições acima (Chrome desktop headless; o áudio foi capturado do elemento, não ouvido) e a troca de motor com conversão de posição.
+- **Pendentes:** escuta humana (palavras cortadas ou naturalidade das pausas), iPhone/Safari real, Edge.
+
+### Limitações
+- Medições feitas em um único PC desktop. Em aparelhos mais lentos (iPhone), a carga é maior. O buffer se adapta e o aviso aparece acima de 90%, mas se o aparelho gerar mais devagar que o tempo real (carga > 100%) haverá pausas por falta de áudio.
+- Com blocos maiores, o primeiro áudio de um trecho longo pode demorar um pouco mais em aparelhos lentos (a espera inicial vai até no máximo 20 s).
+- "Não cortar palavras" é garantido por construção (o corte só remove trechos abaixo do limiar e mantém margens) e conferido por amostragem automática, mas precisa da escuta humana.
+- **Para a Etapa 3:** a posição salva deve ser o índice da **frase base**, não o do bloco do Kokoro, para sobreviver à troca de motor e a mudanças no tamanho dos blocos.
+- Os scripts de medição (Playwright) ficaram fora do repositório, porque dependem de um livro baixado localmente.
+
+### Reproduzir
+```
+npm install
+npm run test && npm run lint && npm run build
+npm run preview   # http://localhost:4173 (COOP/COEP ativos)
+```
+Painel "Métricas técnicas": silêncio removido por trecho, carga, buffer, memória e faltas de áudio da sessão.
+
+---
+
 ## Etapa 2 — Player completo (2026-12-15)
 
 **Status:** implementada; testes automatizados e testes em navegador real automatizado (Chrome desktop headless)

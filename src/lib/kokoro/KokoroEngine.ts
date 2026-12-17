@@ -1,12 +1,13 @@
 // SpeechEngine baseado no Kokoro-82M: gera o áudio no Web Worker e toca num elemento <audio> (WAV em memória).
 //
 // Buffer adaptativo: o Narrator informa os próximos trechos; o motor gera apenas o suficiente para manter
-// ~15–60 s de reprodução à frente (mais quando o dispositivo está perto do limite), respeitando um teto de
+// ~20–60 s de reprodução à frente (mais quando o dispositivo está perto do limite), respeitando um teto de
 // memória. Nunca gera o livro inteiro. Pedidos fora da janela (mudança de posição/voz) são cancelados no worker.
 //
 // Velocidade: trechos novos são gerados já na velocidade escolhida (o parâmetro `speed` do modelo, que também
 // reduz o custo de geração em velocidades altas); o áudio já gerado é ajustado no player (playbackRate com o
 // tom preservado), então mudar a velocidade nunca exige gerar de novo. Volume atua só no player.
+import { pauseTargetsFor, trimSilence } from '../audio/silence';
 import { wavBlob } from '../audio/wav';
 import type { EngineCapabilities, SpeakHandlers, SpeakOptions, SpeechEngine, Voice } from '../speech/SpeechEngine';
 import { DEFAULT_SEC_PER_CHAR } from '../text/timeline';
@@ -61,6 +62,8 @@ export type SegmentMetrics = {
   latencyMs: number;
   prefetched: boolean;
   dropped: string[];
+  /** Silêncio do modelo removido nas pontas (ms do arquivo). */
+  trimmedMs: number;
 };
 
 export type BufferInfo = {
@@ -97,6 +100,7 @@ type Clip = {
   /** Velocidade de geração. Duração "a 1x" = seconds × speed. */
   speed: number;
   result: Omit<GenerateResult, 'audio'>;
+  trimmedMs: number;
 };
 
 type Entry = {
@@ -112,14 +116,20 @@ type Entry = {
 };
 
 // Política do buffer (segundos de reprodução na velocidade atual).
-const AHEAD_BASE_SEC = 15;
+const AHEAD_BASE_SEC = 20;
 const AHEAD_MAX_SEC = 60;
 const MIN_AHEAD_SEGMENTS = 2;
-const MAX_AHEAD_SEGMENTS = 12;
-// Teto de memória: 300 s de WAV mono 16 bits a 24 kHz ≈ 14 MB.
-const CACHE_MAX_SECONDS = 300;
+const MAX_AHEAD_SEGMENTS = 8; // blocos de até ~15 s
+// Teto de memória: 180 s de WAV mono 16 bits a 24 kHz ≈ 8,6 MB (pensando no iPhone).
+const CACHE_MAX_SECONDS = 180;
 const CACHE_MAX_ENTRIES = 40;
 const METRICS_LIMIT = 30;
+/** Início a frio: espera no máximo isto pelo próximo bloco antes de começar a tocar. */
+const MAX_INITIAL_WAIT_MS = 20_000;
+/** Folga exigida: o áudio pronto deve durar 25% mais do que a geração estimada do próximo bloco. */
+const RUNWAY_MARGIN = 1.25;
+/** Tamanho mínimo do clipe para usar sua duração por caractere na estimativa do início a frio. */
+const MIN_CHARS_FOR_CLIP_RATE = 40;
 const LOAD_WINDOW = 5;
 
 export const KOKORO_CAPABILITIES: EngineCapabilities = {
@@ -150,6 +160,8 @@ export class KokoroEngine implements SpeechEngine {
   private cache = new Map<string, Entry>(); // ordem de inserção = LRU simples
   private protectedKeys = new Set<string>();
   private currentKey: string | null = null;
+  /** Primeiro bloco depois do atual (da última janela de pré-geração). */
+  private nextKey: string | null = null;
   private speakToken = 0;
   private active: { clip: Clip; token: number } | null = null;
   private rate = 1;
@@ -231,7 +243,10 @@ export class KokoroEngine implements SpeechEngine {
     this.protectedKeys.add(entry.key);
     const prefetched = entry.done;
     entry.promise.then(
-      (clip) => {
+      async (clip) => {
+        if (token !== this.speakToken) return;
+        // Início a frio (play, busca, troca de voz): garante folga antes de começar, para não parar logo depois.
+        if (!prefetched) await this.waitForRunway(clip, text, startAt);
         if (token !== this.speakToken) return;
         this.recordMetrics(text, clip, this.now() - startedAt, prefetched);
         this.active = { clip, token };
@@ -271,6 +286,7 @@ export class KokoroEngine implements SpeechEngine {
     const voice = this.resolveVoice(options.voiceId);
     const rate = clampSpeed(options.rate);
     const target = this.aheadTarget(rate);
+    this.nextKey = upcoming.length ? `${voice}|${upcoming[0]}` : null;
     const keep = new Set<string>();
     if (this.currentKey) keep.add(this.currentKey);
     let seconds = 0;
@@ -354,6 +370,35 @@ export class KokoroEngine implements SpeechEngine {
   // ---- internos ----
   private resolveVoice(voiceId?: string): string {
     return KOKORO_PT_VOICES.some((v) => v.id === voiceId) ? voiceId! : KOKORO_PT_VOICES[0].id;
+  }
+
+  /**
+   * Espera o próximo bloco se o áudio pronto (o bloco atual) acabar antes da geração estimada dele.
+   * Ex.: bloco atual curto ("Ou então...") seguido de um parágrafo longo num dispositivo lento.
+   */
+  private async waitForRunway(clip: Clip, text: string, startAt: number): Promise<void> {
+    const next = this.nextKey ? this.cache.get(this.nextKey) : undefined;
+    if (!next || next.done) return;
+    const genPerSecond = (clip.result.phonemizeMs + clip.result.inferenceMs) / 1000 / Math.max(0.05, clip.seconds);
+    const playSeconds = Math.max(0, clip.seconds - startAt / clip.speed) / (this.rate / clip.speed);
+    // No início a frio ainda não há média aprendida: o próprio clipe dá a duração por caractere
+    // desta voz (a fala do Kokoro fica perto de 0,06 s/caractere; o padrão de 0,07 superestima).
+    const spc =
+      this.learnedChars >= 150
+        ? this.secPerChar()
+        : text.length >= MIN_CHARS_FOR_CLIP_RATE
+          ? (clip.seconds * clip.speed) / text.length
+          : DEFAULT_SEC_PER_CHAR;
+    const nextGenSeconds = ((next.text.length * spc) / next.speed) * genPerSecond;
+    if (playSeconds >= nextGenSeconds * RUNWAY_MARGIN) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      next.promise.catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, MAX_INITIAL_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   private secPerChar(): number {
@@ -476,9 +521,12 @@ export class KokoroEngine implements SpeechEngine {
     if (!entry) return; // cancelado: o resultado tardio é descartado
     this.requests.delete(msg.id);
     if (msg.type === 'audio') {
-      const { audio, ...result } = msg;
+      const { audio: raw, ...result } = msg;
+      const trimmed = trimSilence(raw, msg.sampleRate, pauseTargetsFor(entry.text));
+      const audio = trimmed.samples;
       const seconds = audio.length / msg.sampleRate;
-      const clip: Clip = { wav: wavBlob(audio, msg.sampleRate), seconds, speed: entry.speed, result };
+      const trimmedMs = trimmed.removedLeadMs + trimmed.removedTrailMs;
+      const clip: Clip = { wav: wavBlob(audio, msg.sampleRate), seconds, speed: entry.speed, result, trimmedMs };
       entry.done = true;
       entry.clip = clip;
       this.learnedChars += entry.text.length;
@@ -507,6 +555,7 @@ export class KokoroEngine implements SpeechEngine {
       latencyMs,
       prefetched,
       dropped: r.dropped,
+      trimmedMs: clip.trimmedMs,
     };
     const metrics = [...this.state.metrics, m].slice(-METRICS_LIMIT);
     this.set({ metrics, load: generationLoad(metrics, this.rate) });
