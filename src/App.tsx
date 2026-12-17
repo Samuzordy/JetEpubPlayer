@@ -1,11 +1,14 @@
 import { useEffect, useState, useSyncExternalStore, type ChangeEvent } from 'react';
-import { KokoroPanel } from './components/KokoroPanel';
+import { NeuralEnginePanel, type NeuralPanelMeta } from './components/NeuralEnginePanel';
 import { PlayerControls, SKIP_SECONDS } from './components/PlayerControls';
 import { ProgressPanel } from './components/ProgressPanel';
 import type { ParsedBook } from './lib/epub/parseEpub';
 import { EpubError } from './lib/epub/errors';
-import { KOKORO_PT_VOICES } from './lib/kokoro/config';
+import { MediaElementOutput } from './lib/audio/mediaElementOutput';
+import { KOKORO_PRESETS, KOKORO_PT_VOICES } from './lib/kokoro/config';
 import { createKokoroEngine } from './lib/kokoro/createKokoroEngine';
+import { POCKET_DEFAULT_VOICE, POCKET_PRESETS, POCKET_VOICES } from './lib/pocket/config';
+import { createPocketEngine } from './lib/pocket/PocketTTSEngine';
 import {
   bindMediaSession,
   updateMediaMetadata,
@@ -15,21 +18,46 @@ import {
 import { Narrator, type NarratorSnapshot } from './lib/speech/Narrator';
 import { pickVoice, type Voice } from './lib/speech/SpeechEngine';
 import { WebSpeechEngine } from './lib/speech/WebSpeechEngine';
-import { groupIntoBlocks, mapUnitIndex, sentenceUnits, type Unit } from './lib/text/blocks';
+import { groupIntoBlocks, mapUnitIndex, POCKET_BLOCK_MAX_CHARS, sentenceUnits, type Unit } from './lib/text/blocks';
 import { segmentParagraphs } from './lib/text/segment';
 
 const unitTexts = (units: Unit[][]) => units.map((c) => c.map((u) => u.text));
 
 type LoadedBook = Omit<ParsedBook, 'cover'> & {
-  /** Unidades de narração por motor: frases (Web Speech) e blocos de frases (Kokoro). */
+  /** Unidades de narração por motor: frases (Web Speech) e blocos de frases (Kokoro, Pocket TTS). */
   units: Record<EngineKind, Unit[][]>;
   coverUrl?: string;
   coverType?: string;
 };
-type EngineKind = 'kokoro' | 'webspeech';
+type EngineKind = 'kokoro' | 'pocket' | 'webspeech';
+type NeuralKind = Exclude<EngineKind, 'webspeech'>;
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const; // D05: máximo 2x
-const NO_AUDIO_TIMEOUT_MS: Record<EngineKind, number> = { webspeech: 6000, kokoro: 60000 };
+const NO_AUDIO_TIMEOUT_MS: Record<EngineKind, number> = { webspeech: 6000, kokoro: 60000, pocket: 90000 };
+const ENGINE_LABEL: Record<EngineKind, string> = { kokoro: 'Kokoro', pocket: 'Pocket TTS', webspeech: 'voz do navegador' };
+
+const PANEL_META: Record<NeuralKind, NeuralPanelMeta> = {
+  kokoro: {
+    name: 'Kokoro',
+    voices: KOKORO_PT_VOICES.map((v) => ({ id: v.id, name: `${v.name} — ${v.id}` })),
+    presets: KOKORO_PRESETS,
+    firstUse: (mb) =>
+      `Primeiro uso: baixa o modelo (~${mb} MB, do Hugging Face) e o fonemizador (~12 MB). Ficam no cache do navegador. ` +
+      'O texto do livro não é enviado a lugar nenhum.',
+    inputLabel: 'fonemas',
+    languageNote: (lang) => `As vozes Kokoro desta versão são de português brasileiro; o livro está em “${lang}”.`,
+  },
+  pocket: {
+    name: 'Pocket TTS',
+    voices: POCKET_VOICES,
+    presets: POCKET_PRESETS,
+    firstUse: (mb) =>
+      `Experimental. Primeiro uso: baixa o modelo português (~${mb} MB) e a voz escolhida (~6 MB), do Hugging Face. ` +
+      'Ficam no cache do navegador. O texto do livro não é enviado a lugar nenhum.',
+    inputLabel: 'tokens',
+    languageNote: (lang) => `O modelo Pocket TTS carregado é o de português; o livro está em “${lang}”.`,
+  },
+};
 /** Carga de geração (tempo gerando ÷ tempo tocando) a partir da qual avisamos que pode haver pausas. */
 const LOAD_WARNING = 0.9;
 
@@ -46,11 +74,17 @@ const rateLabel = (r: number) => `${r.toLocaleString('pt-BR')}x`;
 
 export default function App() {
   const [webSpeech] = useState(() => new WebSpeechEngine());
-  const [kokoro] = useState(() => createKokoroEngine());
+  // Um único elemento <audio> para os motores neurais (desbloqueio no iOS e Media Session).
+  const [audioOut] = useState(() => new MediaElementOutput());
+  const [kokoro] = useState(() => createKokoroEngine(audioOut));
+  const [pocket] = useState(() => createPocketEngine(audioOut));
   const [engineKind, setEngineKind] = useState<EngineKind>(() => (kokoro.isAvailable() ? 'kokoro' : 'webspeech'));
-  const [narrator] = useState(() => new Narrator(engineKind === 'kokoro' ? kokoro : webSpeech));
+  const neuralOf = (kind: EngineKind) => (kind === 'kokoro' ? kokoro : kind === 'pocket' ? pocket : null);
+  const engineOf = (kind: EngineKind) => neuralOf(kind) ?? webSpeech;
+  const [narrator] = useState(() => new Narrator(engineOf(engineKind)));
   const snap = useSyncExternalStore(narrator.subscribe, narrator.getSnapshot);
   const kokoroState = useSyncExternalStore(kokoro.subscribe, kokoro.getState);
+  const pocketState = useSyncExternalStore(pocket.subscribe, pocket.getState);
 
   const [book, setBook] = useState<LoadedBook | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,12 +92,15 @@ export default function App() {
   const [voices, setVoices] = useState<Voice[]>(() => webSpeech.getVoices());
   const [voiceId, setVoiceId] = useState(''); // Web Speech: '' = automática
   const [kokoroVoice, setKokoroVoice] = useState<string>(KOKORO_PT_VOICES[0].id);
+  const [pocketVoice, setPocketVoice] = useState<string>(POCKET_DEFAULT_VOICE);
   const [rate, setRate] = useState(1);
   const [volume, setVolume] = useState(100);
   const [timedOutSnap, setTimedOutSnap] = useState<NarratorSnapshot | null>(null);
 
-  const isKokoro = engineKind === 'kokoro';
-  const engineAvailable = isKokoro ? kokoro.isAvailable() : webSpeech.isAvailable();
+  const neural = neuralOf(engineKind);
+  const isNeural = neural !== null;
+  const neuralState = engineKind === 'pocket' ? pocketState : kokoroState;
+  const engineAvailable = engineOf(engineKind).isAvailable();
   const activeVoice = pickVoice(voices, voiceId || undefined, book?.language);
   const playing = snap.status === 'playing';
   const chapter = book?.chapters[snap.chapterIndex];
@@ -154,6 +191,7 @@ export default function App() {
       const units: Record<EngineKind, Unit[][]> = {
         webspeech: sentences.map(sentenceUnits),
         kokoro: sentences.map((c) => groupIntoBlocks(c)),
+        pocket: sentences.map((c) => groupIntoBlocks(c, POCKET_BLOCK_MAX_CHARS)),
       };
       narrator.load(unitTexts(units[engineKind]));
       setBook({ ...parsed, units, coverUrl: cover && URL.createObjectURL(cover), coverType: cover?.type });
@@ -166,9 +204,11 @@ export default function App() {
     }
   }
 
-  function applyVoice(kind: EngineKind, kVoice = kokoroVoice, wVoice = voiceId) {
+  function applyVoice(kind: EngineKind, kVoice = kokoroVoice, wVoice = voiceId, pVoice = pocketVoice) {
     if (kind === 'kokoro') {
       narrator.setVoice(kVoice, 'pt-BR');
+    } else if (kind === 'pocket') {
+      narrator.setVoice(pVoice, 'pt-BR');
     } else {
       const v = pickVoice(voices, wVoice || undefined, book?.language);
       narrator.setVoice(v?.id, v?.lang ?? book?.language);
@@ -178,7 +218,11 @@ export default function App() {
   function selectEngine(kind: EngineKind) {
     if (kind === engineKind) return;
     setEngineKind(kind);
-    narrator.setEngine(kind === 'kokoro' ? kokoro : webSpeech);
+    narrator.setEngine(engineOf(kind));
+    // Nunca duas redes neurais carregadas ao mesmo tempo: ao escolher um modelo, o outro é descarregado
+    // (worker encerrado, memória liberada). A voz do navegador não carrega modelo; o neural atual fica pronto.
+    if (kind === 'kokoro') pocket.reset();
+    if (kind === 'pocket') kokoro.reset();
     if (book) {
       // Cada motor tem sua segmentação: converte a posição pela frase da base.
       const { chapterIndex, segmentIndex } = narrator.getSnapshot();
@@ -210,18 +254,18 @@ export default function App() {
 
   const caps = narrator.capabilities;
   const struggling =
-    isKokoro &&
+    isNeural &&
     (playing || snap.status === 'paused') &&
-    ((kokoroState.load ?? 0) > LOAD_WARNING || snap.underruns >= 2);
-  const volumeFixed = isKokoro && !kokoro.volumeControllable();
+    ((neuralState.load ?? 0) > LOAD_WARNING || snap.underruns >= 2);
+  const volumeFixed = isNeural && !neural.volumeControllable();
 
   let statusDetail = '';
   if (playing && snap.buffering) {
-    if (isKokoro && kokoroState.status === 'loading') {
-      const p = kokoroState.progress;
+    if (isNeural && neuralState.status === 'loading') {
+      const p = neuralState.progress;
       const pct = p && p.total > 0 ? ` ${Math.round((p.loaded / p.total) * 100)}%` : '';
       statusDetail = ` · carregando o modelo…${pct}`;
-    } else if (!isKokoro) statusDetail = ' · iniciando a fala…';
+    } else if (!isNeural) statusDetail = ' · iniciando a fala…';
     else statusDetail = snap.audioConfirmed ? ' · aguardando áudio (gerando o próximo trecho)…' : ' · preparando o áudio…';
   }
 
@@ -285,7 +329,7 @@ export default function App() {
 
           <PlayerControls
             playing={playing}
-            canPlay={engineAvailable && !(isKokoro && kokoroState.status === 'loading')}
+            canPlay={engineAvailable && !(isNeural && neuralState.status === 'loading')}
             canStop={playing || snap.status === 'paused'}
             hasPrevChapter={snap.chapterIndex > 0 || snap.segmentIndex > 0}
             hasNextChapter={snap.chapterIndex + 1 < chapterCount}
@@ -300,7 +344,7 @@ export default function App() {
           <p role="status" className={playing && snap.buffering ? 'status buffering' : 'status'}>
             {STATUS_LABEL[snap.status]}
             {statusDetail}
-            {isKokoro ? ' · Kokoro' : ' · voz do navegador'} · {rateLabel(rate)}
+            {` · ${ENGINE_LABEL[engineKind]}`} · {rateLabel(rate)}
           </p>
           {struggling && (
             <p className="warn" role="status">
@@ -311,7 +355,7 @@ export default function App() {
           {noAudioWarning && (
             <p className="error" role="alert">
               O áudio ainda não começou. Verifique o volume e o modo silencioso do aparelho; depois pare e tente novamente.
-              {isKokoro && ' Se persistir, use a voz do navegador.'}
+              {isNeural && ' Se persistir, use a voz do navegador.'}
             </p>
           )}
           {snap.status === 'error' && snap.error && <p className="error" role="alert">{snap.error}</p>}
@@ -344,7 +388,7 @@ export default function App() {
           </label>
         </div>
         {volumeFixed && <p className="note">Neste aparelho o volume do app não pode ser alterado: use os botões de volume.</p>}
-        {!isKokoro && (
+        {!isNeural && (
           <p className="note">
             Voz do navegador: mudar a velocidade recomeça o trecho atual; o volume vale a partir do próximo trecho (alguns
             sistemas o ignoram); pausar e retomar recomeça o trecho; ±15 s pula para o trecho da posição estimada.
@@ -354,30 +398,53 @@ export default function App() {
         <fieldset className="engine-choice">
           <legend>Motor de voz</legend>
           <label>
-            <input type="radio" name="engine" checked={isKokoro} onChange={() => selectEngine('kokoro')} disabled={!kokoro.isAvailable()} />
+            <input
+              type="radio"
+              name="engine"
+              checked={engineKind === 'kokoro'}
+              onChange={() => selectEngine('kokoro')}
+              disabled={!kokoro.isAvailable()}
+            />
             Kokoro (neural, local)
           </label>
           <label>
-            <input type="radio" name="engine" checked={!isKokoro} onChange={() => selectEngine('webspeech')} />
+            <input
+              type="radio"
+              name="engine"
+              checked={engineKind === 'pocket'}
+              onChange={() => selectEngine('pocket')}
+              disabled={!pocket.isAvailable()}
+            />
+            Pocket TTS (neural, local · experimental)
+          </label>
+          <label>
+            <input type="radio" name="engine" checked={engineKind === 'webspeech'} onChange={() => selectEngine('webspeech')} />
             Voz do navegador
           </label>
         </fieldset>
 
-        {isKokoro ? (
-          <KokoroPanel
-            state={kokoroState}
-            voiceId={kokoroVoice}
+        {neural ? (
+          <NeuralEnginePanel
+            key={engineKind}
+            meta={PANEL_META[engineKind as NeuralKind]}
+            state={neuralState}
+            voiceId={engineKind === 'pocket' ? pocketVoice : kokoroVoice}
             onVoiceChange={(id) => {
-              setKokoroVoice(id);
-              applyVoice('kokoro', id);
+              if (engineKind === 'pocket') {
+                setPocketVoice(id);
+                applyVoice('pocket', kokoroVoice, voiceId, id);
+              } else {
+                setKokoroVoice(id);
+                applyVoice('kokoro', id);
+              }
             }}
             onPresetChange={(id) => {
               narrator.stop();
-              kokoro.setPreset(id);
+              neural.setPreset(id);
             }}
             onLoad={() => {
-              kokoro.reset();
-              void kokoro.load().catch(() => {});
+              neural.reset();
+              void neural.load().catch(() => {});
             }}
             onFallback={() => selectEngine('webspeech')}
             bookLanguage={book?.language}
@@ -413,8 +480,8 @@ export default function App() {
 
       <footer className="note">
         <p>
-          Narração sintetizada. Com o Kokoro, a voz é gerada no seu navegador (o modelo é baixado do Hugging Face no
-          primeiro uso); com a voz do navegador, algumas vozes podem usar serviços online do fornecedor do navegador ou do
+          Narração sintetizada. Com o Kokoro ou o Pocket TTS, a voz é gerada no seu navegador (o modelo é baixado do
+          Hugging Face no primeiro uso); com a voz do navegador, algumas vozes podem usar serviços online do fornecedor do navegador ou do
           sistema. O livro não é enviado a nenhum servidor deste app.
         </p>
         <p>No iPhone, a narração pode parar com a tela bloqueada ou o app em segundo plano. Tempos com “≈” são estimados.</p>

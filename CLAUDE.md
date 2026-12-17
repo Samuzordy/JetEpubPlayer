@@ -14,6 +14,7 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
 | D06 | Processamento preferencialmente local, sem backend ou APIs pagas. |
 | D07 | Projeto público no GitHub, open source. |
 | D08 | Compatível com hospedagem estática na Vercel. |
+| D09 | (2026-12-16, Etapa 2.2) Pocket TTS (Kyutai) integrado como terceiro motor, **experimental e não padrão**. Tornar-se padrão depende da validação auditiva e de desempenho do responsável (desktop e iPhone). |
 
 **Licença recomendada: GPL-3.0-or-later — pendente de confirmação explícita do responsável.** A fonemização pt-BR depende do espeak-ng (GPL-3.0), empacotado no app; obrigações de distribuição em `docs/PROGRESS.md` (Etapa 2). Não publicar antes da confirmação.
 
@@ -30,7 +31,9 @@ Construir um aplicativo web gratuito, open source, que transforme arquivos EPUB 
 - EPUB.js para abrir EPUB e percorrer o spine na ordem correta. Caso a API de extração se mostre inadequada, documente e proponha alternativa antes de trocar a abordagem.
 - Narração (D01/D02) atrás da abstração `SpeechEngine`:
   - **Kokoro-82M** (principal): ONNX Runtime Web (WASM multithread ou WebGPU) em Web Worker; modelo ONNX `onnx-community/Kokoro-82M-v1.0-ONNX` (Apache-2.0) baixado sob demanda do Hugging Face, em revisão fixa, e guardado na Cache Storage; fonemização pt-BR com espeak-ng (WASM) reproduzindo o pipeline oficial (misaki `EspeakG2P('pt-br')`). Não usar `kokoro-js`/`phonemizer` do npm: só fonemizam inglês.
+  - **Pocket TTS** (experimental, D09): modelo português da Kyutai (v2.0.0) exportado para ONNX int8 por terceiros, em ONNX Runtime Web (WASM) num Web Worker; tokenizador SentencePiece próprio, sem fonemização. Detalhes em §5.2.
   - **Web Speech API** (fallback): `speechSynthesis`/`SpeechSynthesisUtterance`.
+  - Os dois motores neurais compartilham `NeuralEngine` (`src/lib/neural/`), o protocolo do worker, a Cache Storage (`fetchCached`) e um único elemento `<audio>` (`src/lib/audio/mediaElementOutput.ts`). Só um modelo neural fica carregado por vez: selecionar um motor encerra o worker do outro.
   - Não usar chaves, serviços externos de TTS, endpoints não oficiais nem backend. O texto do livro nunca sai do navegador.
 - Isolamento de origem (COOP/COEP) em dev, preview e `vercel.json`, necessário para WASM multithread.
 - IndexedDB (por exemplo, com `idb`) para livros e progresso; localStorage apenas para preferências leves.
@@ -62,7 +65,7 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 ## 5. Motor de narração — ponto crítico
 - Criar uma abstração `SpeechEngine` para desacoplar a interface da implementação Web Speech.
 - Dividir texto em segmentos curtos, preferencialmente por frases com `Intl.Segmenter` quando disponível; fallback por pontuação e tamanho (≤ 200 caracteres). Evitar segmentos enormes e preservar parágrafos, acentos e ordem. Essa segmentação por frases é a base estável da posição.
-- Unidades de narração por motor (`src/lib/text/blocks.ts`): Web Speech fala uma frase por vez; o Kokoro fala blocos de frases consecutivas (até 240 caracteres, dentro do parágrafo; uma fala curta terminada em pontuação pode continuar no parágrafo seguinte; títulos sem pontuação ficam isolados). Ao trocar de motor, a posição é convertida pela frase da base (`mapUnitIndex`).
+- Unidades de narração por motor (`src/lib/text/blocks.ts`): Web Speech fala uma frase por vez; o Pocket TTS fala blocos de até 160 caracteres; o Kokoro fala blocos de frases consecutivas (até 240 caracteres, dentro do parágrafo; uma fala curta terminada em pontuação pode continuar no parágrafo seguinte; títulos sem pontuação ficam isolados). Ao trocar de motor, a posição é convertida pela frase da base (`mapUnitIndex`).
 - Falar um segmento por vez. Ao receber `onend`, avançar para o próximo; ao concluir capítulo, avançar para o seguinte. Ao concluir livro, parar.
 - Manter cursor estável `(chapterIndex, segmentIndex)`; salvar ao avançar, pausar e mudar posição.
 - Estados: idle, loading, ready, playing, paused, ended, error. Tratar callbacks tardios usando identificador de geração; invalidar eventos antigos ao cancelar ou trocar de livro/voz/posição.
@@ -83,6 +86,19 @@ Geração de MP3, download de áudio, sincronização entre dispositivos, contas
 - A fonemização precisa seguir o misaki `EspeakG2P` v1.0: espeak-ng `pt-br` com tonicidade, pontuação preservada, E2M para pares ligados, remoção de `^`/`-` e flags de idioma. Qualquer mudança deve manter `phonemize.test.ts` verde.
 - Limite de contexto: 510 fonemas por trecho. Os segmentos de até 200 caracteres ficam bem abaixo disso.
 - Falhas de carregamento ou geração viram erro visível, com botão "Usar voz do navegador" (fallback). Nunca simular áudio.
+
+### 5.2 Pocket TTS (Etapa 2.2, experimental)
+- Código em `src/lib/pocket/`. `PocketTTSEngine` é um `NeuralEngine` com perfil próprio; worker `pocket.worker.ts`.
+- **Modelo:** português da Kyutai v2.0.0 (6 camadas, mesmo hash `169e79c7` do repositório oficial), exportado para ONNX int8 por `KevinAHM/pocket-tts-onnx`, revisão fixa `58a6d00cf13d239b6748cb0769f35c580a8f606c`, pasta `onnx/portuguese/` (~125 MB: `text_conditioner`, `flow_lm_main`, `flow_lm_flow`, `mimi_decoder`, `tokenizer.model`, `bundle.json`). Licenças: pesos CC BY 4.0, código do export Apache-2.0.
+- **Vozes:** estados pré-calculados (~6 MB cada) de `kyutai/pocket-tts-without-voice-cloning` (sem login), revisão fixa `e041936c75475d350b405bc870bcf7c22da4e9e6`, `embeddings/<voz>.safetensors`. Apenas vozes com licença permissiva documentada em `kyutai/tts-voices`: alba (padrão), azelma, eponine, javert, george, peter_yearsley (CC BY 4.0 / CC0), escolhidas por WER com Whisper em texto pt. **Excluídas:** rafael (voz padrão pt da Kyutai: gravação de pessoa real identificável, licença não documentada), cosette e jean (CC BY-NC). Sem clonagem de voz.
+- **Não usar** `kyutai/pocket-tts` (repositório com login e aceite de termos) nem os arquivos do Space `KevinAHM/pocket-tts-web` (`ONNX-LICENSE` é CC BY-NC 4.0, em conflito com o card).
+- **Texto** (`text.ts`, `numbers.ts`): sem fonemização. NFC; números por extenso em pt-BR (o modelo lê mal algarismos); regras de pontuação da Kyutai para português; travessão vira vírgula; pedaços de até 40 tokens + 8 espaços iniciais (sem eles o modelo engole a primeira palavra e encerra cedo frases curtas); maiúscula inicial e pontuação final; quadros após o EOS = (≤ 4 palavras ? 3 : 1) + 2. Qualquer mudança deve manter `text.test.ts`, `numbers.test.ts` e `sentencepiece.test.ts` verdes (o último compara com os ids oficiais).
+- **Geração:** temperatura 0,3 (0,7 inventa palavras), limiar de EOS −4, EOS ignorado nos 6 primeiros quadros, no máximo 600 quadros (48 s) por pedaço; estado da voz reiniciado a cada pedaço; decodificação Mimi em blocos de 12 quadros. Threads: `min(4, núcleos − 1)` com isolamento de origem.
+- **Cache dinâmico** (`onnxPatch.ts`, `state.ts`): o grafo declara o KV cache fixo `[2,1,1000,16,64]` × 6 camadas (~49 MB copiados por quadro). O worker reescreve o protobuf em memória para tornar esse eixo simbólico e passa um cache do tamanho do prefixo preenchido (múltiplos de 64, cresce sob demanda); as caches de passagem do encoder do Mimi vão com tamanho zero. Diferença numérica verificada em Python: 2,4e-7 (ruído de ponto flutuante). Ganho de 1,5–3× em Python nativo; no navegador, RTF de 1,10 para 0,49 (a medição anterior teve a CPU parcialmente ocupada).
+- **Velocidade:** o modelo não tem parâmetro de velocidade; gera sempre a 1x e a velocidade é aplicada no `<audio>` (playbackRate com tom preservado). Sem corte de silêncio: o modelo já gera ~0 ms no início e 0–270 ms no fim.
+- Blocos de até 160 caracteres (menores que os do Kokoro) para reduzir o tempo até o primeiro áudio, porque a geração é autoregressiva quadro a quadro.
+- **Obrigações CC BY 4.0** (ao publicar): creditar Kyutai (modelo e vozes), KevinAHM (export ONNX), os falantes/datasets das vozes (VCTK, alba-mackenna) e indicar as alterações. Pendente para o README da Etapa 5.
+- **Limitações:** modelo v2 (a Kyutai já publicou v3.3/v4 em português, sem export ONNX aberto e sem login); vozes vêm de falantes de inglês (sotaque); a Kyutai não diz se o português é pt-BR ou pt-PT; não testado em iPhone; a 2x a carga fica perto do limite neste PC.
 
 ## 6. Modelo local de dados
 ```ts
@@ -115,7 +131,7 @@ Tela única, sem estética elaborada: botão importar, biblioteca local, título
 ## 8. Segurança, privacidade e direitos autorais
 - EPUB é conteúdo não confiável: não executar scripts, não inserir HTML bruto com `dangerouslySetInnerHTML`, não renderizar iframes de conteúdo ativo; extrair somente texto com parser inerte e excluir elementos script/style e conteúdo irrelevante.
 - Não carregar recursos externos referenciados no EPUB. Validar extensão, estrutura ZIP/EPUB e impor limites documentados de tamanho/expansão para reduzir risco de ZIP bombs. Revogar object URLs após uso.
-- Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. Downloads permitidos: modelo e vozes Kokoro do Hugging Face (revisão fixa, sem enviar dados do livro); qualquer outra origem externa requer aprovação. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
+- Não enviar livros ao servidor, incluir telemetria ou registrar seu texto em logs. Downloads permitidos: modelo e vozes Kokoro e, desde a Etapa 2.2, o modelo ONNX e as vozes do Pocket TTS (repositórios e revisões fixas em §5.2), do Hugging Face (revisão fixa, sem login, sem enviar dados do livro); qualquer outra origem externa requer aprovação. A síntese pode utilizar serviços do fornecedor do navegador/SO conforme a voz; não prometer processamento integralmente offline. Informar isso na interface e README.
 - Não quebrar DRM. Arquivos protegidos ou incompatíveis recebem erro claro. Não incluir livros do usuário no GitHub nem distribuir material protegido sem autorização.
 - Testar com EPUB de domínio público/licença compatível ou fixture sintética criada para o projeto.
 - Licença recomendada GPL-3.0-or-later (exigida na prática pelo espeak-ng empacotado), pendente de confirmação do responsável; verificar licenças de dependências. Resolver a vulnerabilidade do `@xmldom/xmldom` (dependência do EPUB.js) antes da publicação pública. Não publicar segredos ou arquivos pessoais.
@@ -127,6 +143,10 @@ src/
   hooks/             # estado React e integração
   lib/epub/          # parser e normalização
   lib/speech/        # interface e engine Web Speech
+  lib/neural/        # NeuralEngine e protocolo comuns aos motores neurais
+  lib/kokoro/        # Kokoro-82M (worker, fonemização)
+  lib/pocket/        # Pocket TTS (worker, tokenizador, texto, cache dinâmico)
+  lib/audio/         # elemento <audio> compartilhado, corte de silêncio
   lib/storage/       # IndexedDB
   lib/text/          # segmentação e progresso
   types/

@@ -7,7 +7,7 @@
 // - um único elemento: depois do primeiro play() num gesto do usuário, o iOS permite trocar a fonte e tocar
 //   os trechos seguintes sem novo gesto.
 import { wavBlob } from '../audio/wav';
-import type { AudioOutput, PlayRequest } from './KokoroEngine';
+import type { AudioOutput, PlayRequest } from '../neural/NeuralEngine';
 
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
 type PitchAudio = HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean };

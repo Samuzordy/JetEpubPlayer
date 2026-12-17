@@ -4,6 +4,167 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 2.2 — Integração do Pocket TTS (2026-12-16)
+
+**Status:** implementado como **terceiro motor, experimental e não padrão** (D09). Testes automatizados e medições
+em navegador real automatizado (Chrome 158 desktop headless, este PC: Ryzen 7 5700X, Windows 11) executados.
+**Pendente:** validação auditiva do responsável, teste em iPhone 14/Safari e no Edge, confirmação da licença.
+**Nada foi publicado.** Kokoro e Web Speech continuam disponíveis e sem regressão medida.
+
+### Investigação (verificado, não suposto)
+| Pergunta | Resposta |
+|---|---|
+| Versão estável mais recente | v4.0.1 (2026-10-21). O português entrou na v2.0.0 (2026-04-21), com `portuguese` (6 camadas) e `portuguese_24l`; foi retreinado na v3.3.0 e na v4.0.0. |
+| O modelo pt funciona no navegador? | **Sim, verificado.** Não existe build web oficial com português. O modelo pt **v2.0.0** exportado para ONNX int8 (`KevinAHM/pocket-tts-onnx`) roda em ONNX Runtime Web (WASM) neste app. A saída foi conferida com Whisper (transcrição correta de frases literárias, exceto nomes próprios). As implementações web em inglês (wasm-pocket-tts, `justdataplz/pocket-tts-web`, pocket-tts-fast) **não** foram consideradas suporte ao português. |
+| pt-BR ou pt-PT? | A Kyutai não informa. O treino usou YODAS (YouTube, sem separação de variante). O sotaque depende da voz de referência; as vozes disponíveis são de falantes de inglês, com sotaque perceptível. |
+| Download público sem login | `kyutai/pocket-tts` exige login e aceite de termos (**não usado**). `kyutai/pocket-tts-without-voice-cloning` (vozes) e `KevinAHM/pocket-tts-onnx` (ONNX) são abertos. Revisões fixas em `src/lib/pocket/config.ts`. |
+| Modelos quantizados | int8 (export de terceiros, ~125 MB no total). O v4 em português não tem export ONNX aberto. |
+| Vercel / COOP/COEP / Safari | Arquivos estáticos do HF com CORS; funciona com o isolamento de origem (COOP/COEP) já configurado, sem bloqueio (verificado no Chrome, `crossOriginIsolated` verdadeiro). Safari/iPhone **não testado**. |
+
+**Licenças, verificadas separadamente:**
+- **Código Pocket TTS** (Kyutai): MIT. Não é empacotado; só a lógica foi reimplementada em TypeScript.
+- **Pesos** (modelo pt e estados de voz): CC BY 4.0. A cláusula de uso proíbe clonar ou imitar voz sem consentimento e enganar.
+- **Export ONNX** (`KevinAHM/pocket-tts-onnx`): modelos CC BY 4.0 (`onnx/LICENSE`), código Apache-2.0.
+- **Space `KevinAHM/pocket-tts-web`**: código Apache-2.0, mas o arquivo `onnx/ONNX-LICENSE` é **CC BY-NC 4.0**, em conflito com o card. O `voices.bin` dele **não foi usado**.
+- **Vozes** (README de `kyutai/tts-voices`):
+  - alba-mackenna e VCTK: CC BY 4.0;
+  - voice-zero (LibriVox) e voice-donations: CC0;
+  - Expresso (cosette) e EARS (jean): **CC BY-NC**, excluídas;
+  - **rafael**, padrão pt da Kyutai: gravada de uma palestra TEDx de pessoa real identificável, licença não documentada. **Excluída.**
+- **Tokenizador de teste** (`src/lib/pocket/__fixtures__/`): CC BY 4.0, atribuição no README da pasta.
+- **Obrigações ao publicar** (CC BY 4.0): creditar Kyutai, KevinAHM e as fontes das vozes, e indicar as alterações (cache dinâmico no grafo em memória, normalização de texto).
+
+Fontes consultadas:
+- github.com/kyutai-labs/pocket-tts (README, releases, código de referência);
+- huggingface.co/kyutai/pocket-tts e huggingface.co/kyutai/pocket-tts-without-voice-cloning;
+- huggingface.co/kyutai/tts-voices;
+- kyutai-labs.github.io/pocket-tts;
+- huggingface.co/KevinAHM/pocket-tts-onnx e huggingface.co/spaces/KevinAHM/pocket-tts-web;
+- github.com/LaurentMazare/wasm-pocket-tts;
+- github.com/ahk-d/pocket-tts-fast (MIT; ideia do cache dinâmico);
+- huggingface.co/jean-is/pocket-tts-q8-ONNX e huggingface.co/justdataplz/pocket-tts-web.
+
+### Escolha das vozes (WER com Whisper small, 10 frases literárias pt, temperatura 0,3)
+| Voz | WER | Licença | | Voz | WER | Licença |
+|---|---|---|---|---|---|---|
+| **alba** (padrão) | 7,4% | CC BY 4.0 | | jane | 13,0% | CC BY 4.0 |
+| **azelma** | 11,1% | CC BY 4.0 | | vera | 13,9% | CC BY 4.0 |
+| **eponine** | 11,1% | CC BY 4.0 | | mary, stuart_bell | 14,8% | CC BY / CC0 |
+| **javert** | 11,1% | CC0 | | charles, marius, paul | 15,7% | CC BY / CC0 |
+| **george** | 12,0% | CC BY 4.0 | | michael | 16,7% | CC BY 4.0 |
+| **peter_yearsley** | 12,0% | CC0 | | anna, bill_boerst, caro_davy | 17,6% | CC BY / CC0 |
+| fantine | 12,0% | CC BY 4.0 | | eve | 20,4% | CC BY 4.0 |
+
+Ficaram as seis primeiras (três femininas e três masculinas). fantine empatou com george, mas foi deixada de fora para equilibrar o número de vozes.
+
+### Decisões técnicas
+1. **Arquitetura comum aos motores neurais.**
+   - `KokoroEngine` foi generalizado em `src/lib/neural/NeuralEngine.ts`, configurado por um `EngineProfile` (vozes, presets, se gera na velocidade escolhida, pós-processamento).
+   - Protocolo do worker em `src/lib/neural/protocol.ts`; Cache Storage em `src/lib/neural/fetchCached.ts`.
+   - Um único `<audio>` compartilhado (`src/lib/audio/mediaElementOutput.ts`), o que preserva o desbloqueio no iOS e a Media Session.
+   - `KokoroEngine` virou um invólucro fino; o comportamento do Kokoro não mudou.
+2. **Um modelo neural por vez.** Selecionar Kokoro encerra o worker do Pocket e vice-versa, e o motor descarregado volta a `idle`. O modelo só carrega quando o motor é selecionado e se dá Play ou "Carregar".
+3. **Sem fonemização.** O Pocket usa um tokenizador SentencePiece unigram, reimplementado em TypeScript (`sentencepiece.ts`). O teste compara 87 textos com os ids oficiais.
+4. **Texto** (`text.ts`, `numbers.ts`), regras próprias medidas no modelo, sem copiar as do Kokoro:
+   - **8 espaços à esquerda em cada pedaço.** Sem eles, o modelo engole a primeira palavra e encerra cedo frases curtas (medido com Whisper).
+   - **Números por extenso.** "1857" saía como 1557, 2057, 1987, 1877.
+   - Regras de pontuação da Kyutai para português; travessão de diálogo removido, travessão interno vira vírgula.
+   - Pedaços de até 40 tokens. Quadros extras após o EOS conforme a regra da v4.
+   - Temperatura **0,3**: com 0,7, o padrão da v2, o modelo inventa palavras.
+5. **Cache dinâmico** (`onnxPatch.ts`, `state.ts`).
+   - O grafo fixava o KV cache em 1000 posições × 6 camadas, cerca de 49 MB copiados entre JS e WASM **por quadro** (80 ms de áudio).
+   - O worker reescreve o protobuf em memória para tornar esse eixo simbólico e passa só o prefixo preenchido (múltiplos de 64).
+   - Verificado em Python: diferença máxima de 2,4e-7, ruído de ponto flutuante.
+6. **Velocidade.** O modelo não tem parâmetro de velocidade. Gera sempre a 1x, e a velocidade é aplicada no `<audio>` (tom preservado), sem nova síntese. Funciona até 2x (D05).
+7. **Blocos de 160 caracteres.** São menores que os 240 do Kokoro porque a geração é autoregressiva: blocos menores deixam o primeiro áudio chegar antes. A posição continua sendo a frase base (`mapUnitIndex`), também na troca entre os três motores.
+8. **Silêncio.**
+   - Não usa as pausas-alvo do Kokoro. O modelo quase não tem silêncio inicial (média 10–25 ms) e termina com 0–490 ms (média ~195 ms).
+   - Só limita valores atípicos: no máximo 150 ms no início e 500 ms no fim. No teste de 10 min, 1 de 99 trechos começou com 1,05 s de silêncio, o que deu uma junção de 1,33 s; na verificação seguinte de 4 min, a maior junção foi 469 ms.
+9. **Threads e decodificação.**
+   - `min(4, núcleos − 1)` threads. Medido: 2 threads → RTF 0,67; 4 → 0,49; 8 → 0,50.
+   - Mimi decodificado em blocos de 12 quadros. Blocos de 48 deram RTF quase igual, com 507 MB de memória contra ~340.
+
+### Pocket TTS × Kokoro (Chrome 158 headless, este PC, CPU/WASM)
+Mesmo texto: *Dom Casmurro*, capítulo "Convivas de boa memoria" (domínio público, usado só localmente). Vozes `alba` e `pf_dora`. O som foi capturado do elemento `<audio>`, não ouvido.
+
+| Métrica | Pocket TTS (wasm int8) | Kokoro (wasm-q8) |
+|---|---|---|
+| Download do modelo | ~125,5 MB + ~6 MB por voz | ~88 MB + ~12 MB (espeak-ng) |
+| Primeira carga, perfil limpo | 9,6 s (download 7,3 s, sessões 1,3 s) | medido na Etapa 1.1 |
+| Carga com cache | 1,4–1,6 s | 1,0 s |
+| Primeiro áudio, perfil limpo | 15,3 s | — |
+| Primeiro áudio, com cache (1x) | 5,5–6,3 s | 5,2 s (Etapa 2.1: 6,4–7,0 s) |
+| RTF (geração ÷ duração) | 0,48–0,52 | 0,50 |
+| Carga a 1x / 1,5x / 2x | 51% / 76% / **93%** | 50% / ~70% (Etapa 2.1) / — |
+| Faltas de áudio | 1x 10 min: **0** · 1,5x 3 min: **0** · 2x 3 min: **1 (298 ms)** | 1x 3 min: 0 |
+| Junção entre trechos (média, p90) | 1x: 322 ms (p90 445)¹; 4 min após o ajuste: 298 ms (p90 389, máx. 469) | 334 ms (p90 462) |
+| Pausa interna média | 393 ms | 358 ms |
+| Memória (página + worker)² | 245–402 MB | 496–585 MB |
+| Áudio em memória | ~172 s ≈ 7,9 MB | ~174 s ≈ 8,0 MB |
+| Tempo por quadro (80 ms de áudio) | `flow_lm_main` 27,9 ms · flow 1,8 ms · Mimi 10,0 ms | — |
+
+¹ Inclui o trecho atípico de 1,33 s, corrigido depois (item 8).
+² `performance.measureUserAgentSpecificMemory`, amostrado a cada 30 s.
+
+- **Leitura:** neste PC, o Pocket tem o mesmo RTF do Kokoro, usa menos memória e baixa ~25 MB a mais.
+- **1x e 1,5x:** contínuos e sem faltas.
+- **2x:** no limite. A carga fica em 93%, o buffer esvaziou até ~4 s e houve uma falta de 298 ms em 3 min. O aviso de carga alta aparece.
+- **iPhone 14:** a CPU é mais lenta e o número de threads, menor; espera-se carga acima de 100% já a 1x. **Não medido.**
+
+### Arquivos
+- **Movidos** (`git mv`):
+  - `kokoro/protocol.ts` → `neural/protocol.ts`;
+  - `kokoro/KokoroEngine.ts` → `neural/NeuralEngine.ts`;
+  - `kokoro/mediaElementOutput.ts` → `audio/mediaElementOutput.ts`;
+  - `components/KokoroPanel.tsx` → `components/NeuralEnginePanel.tsx`.
+- **Novos:**
+  - `src/lib/neural/fetchCached.ts`;
+  - `src/lib/kokoro/KokoroEngine.ts` (invólucro) e `src/lib/kokoro/protocol.ts` (reexporta);
+  - `src/lib/pocket/`: `config.ts`, `sentencepiece.ts`, `numbers.ts`, `text.ts`, `state.ts`, `onnxPatch.ts`, `pocket.worker.ts`, `PocketTTSEngine.ts`, testes e `__fixtures__/`.
+- **Alterados:**
+  - `src/App.tsx` (terceiro motor, troca liberando o outro, vozes do Pocket);
+  - `src/lib/text/blocks.ts`;
+  - `src/lib/kokoro/{config,createKokoroEngine,kokoro.worker}.ts`;
+  - `CLAUDE.md` (D09, §3, §5, §5.2, §8, §9).
+
+### Testes
+- **Automatizados:** `npm run test` → 16 arquivos, **165 testes**, todos passando (118 anteriores + 47 novos):
+  - tokenizador contra os ids oficiais (87 textos);
+  - números por extenso (inteiros, milhares, decimais, ordinais, porcentagem, zeros à esquerda);
+  - normalização e divisão em pedaços (limite de tokens, espaços iniciais, pontuação final);
+  - reescrita do protobuf ONNX;
+  - estados e safetensors, redimensionamento do cache;
+  - motor: vozes permitidas, geração a 1x com velocidade no player, sem pausas-alvo do Kokoro, limite do silêncio atípico, voz desconhecida, `reset` liberando o worker;
+  - blocos de 160 e conversão de posição entre os três motores.
+- `npm run lint` e `npm run build` limpos.
+- **Navegador real automatizado:** as medições acima. O áudio foi capturado do elemento, sem escuta humana.
+- **Python (referência):** WER das vozes e efeito dos espaços iniciais, da temperatura e dos números, com Whisper small; equivalência numérica do cache dinâmico.
+- **Pendentes:** escuta humana (naturalidade, sotaque, palavras trocadas), iPhone 14/Safari, Edge, 10 min a 1,5x e 2x.
+
+### Limitações
+- O modelo usado é o **v2.0.0** em português. A Kyutai já publicou v3.3/v4, que exigiria um export ONNX próprio e hospedá-lo (decisão de publicação) ou o repositório com login.
+- **Sotaque:** as vozes vêm de falantes de inglês. Não há voz nativa pt-BR com licença permissiva documentada.
+- O modelo ainda troca palavras em ~7–12% (WER do Whisper, que também erra), sobretudo nomes próprios e palavras raras.
+- **2x** fica no limite neste PC. No iPhone, até 1x pode não ser contínuo (não medido).
+- Primeiro uso: ~131 MB de download. A Cache Storage pode ser limpa pelo navegador.
+- Os scripts de medição (Playwright + Python) ficaram fora do repositório.
+
+### Alternativas, se o Pocket não se sustentar no iPhone ou na escuta
+1. Manter o Kokoro como padrão e o Pocket como opção para desktop (estado atual).
+2. Exportar o v4 em português a partir do repositório sem login e hospedar os ONNX (exige aprovação de publicação e de licença).
+3. Testar `portuguese_24l` (melhor qualidade, ~4× mais lento: inviável no iPhone).
+4. Experimentar o formato `jean-is/pocket-tts-q8-ONNX` (licença do código não declarada).
+
+### Como reproduzir
+```
+npm install
+npm run test && npm run lint && npm run build
+npm run preview   # http://localhost:4173 → motor "Pocket TTS (neural, local · experimental)"
+```
+Painel "Métricas técnicas": carga, RTF, buffer e tempos por etapa de carregamento.
+
+---
+
 ## Etapa 2.1 — Fluidez da narração (2026-12-16)
 
 **Status:** implementada; testes automatizados e medições em navegador real automatizado (Chrome 158 desktop,

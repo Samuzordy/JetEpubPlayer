@@ -16,6 +16,11 @@ export type Unit = {
 
 /** ~15 s de fala a 1x; com fonemas ≈ 1,2 × caracteres, fica bem abaixo do limite de 510 do modelo. */
 export const KOKORO_BLOCK_MAX_CHARS = 240;
+/**
+ * Pocket TTS: ~10 s de fala, cerca de um trecho do modelo (até 50 tokens ≈ 130–170 caracteres com o enchimento);
+ * blocos maiores são divididos no worker. Juntar frases curtas evita as falas isoladas que o modelo encerra cedo.
+ */
+export const POCKET_BLOCK_MAX_CHARS = 160;
 /** Bloco curto (diálogos, frases soltas) pode continuar no parágrafo seguinte se terminar em pontuação final. */
 const SHORT_BLOCK_CHARS = 80;
 const ENDS_SENTENCE = /[.!?…]["'”’»)\]]*$/u;

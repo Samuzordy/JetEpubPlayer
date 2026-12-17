@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupIntoBlocks, KOKORO_BLOCK_MAX_CHARS, mapUnitIndex, sentenceUnits } from './blocks';
+import { groupIntoBlocks, KOKORO_BLOCK_MAX_CHARS, mapUnitIndex, POCKET_BLOCK_MAX_CHARS, sentenceUnits } from './blocks';
 import { segmentParagraphs, type Segment } from './segment';
 
 const seg = (paragraphIndex: number, text: string): Segment => ({ paragraphIndex, text });
@@ -65,5 +65,31 @@ describe('mapUnitIndex (troca de motor)', () => {
 
   it('índice fora dos limites cai no início', () => {
     expect(mapUnitIndex(frases, 99, blocos)).toBe(0);
+  });
+});
+
+describe('blocos do Pocket TTS e troca entre os três motores', () => {
+  const sentences = segmentParagraphs(PARAGRAPHS, { locale: 'pt-BR' });
+  const kokoro = groupIntoBlocks(sentences);
+  const pocket = groupIntoBlocks(sentences, POCKET_BLOCK_MAX_CHARS);
+  const web = sentenceUnits(sentences);
+
+  it('blocos menores que os do Kokoro, sem perder nem repetir frases', () => {
+    expect(pocket.map((b) => b.text).join(' ')).toBe(sentences.map((s) => s.text).join(' '));
+    for (const b of pocket) expect(b.text.length).toBeLessThanOrEqual(Math.max(POCKET_BLOCK_MAX_CHARS, ...sentences.map((s) => s.text.length)));
+    expect(pocket.length).toBeGreaterThanOrEqual(kokoro.length);
+    expect(pocket.length).toBeLessThan(sentences.length);
+  });
+
+  it('a posição é convertida pela frase da base em qualquer direção', () => {
+    for (let i = 0; i < pocket.length; i++) {
+      const base = pocket[i]!.first;
+      const k = mapUnitIndex(pocket, i, kokoro);
+      expect(kokoro[k]!.first).toBeLessThanOrEqual(base);
+      expect(kokoro[k]!.first + kokoro[k]!.count).toBeGreaterThan(base);
+      expect(web[mapUnitIndex(pocket, i, web)]!.first).toBe(base);
+      // ida e volta pela frase: Pocket → Web Speech → Pocket volta ao mesmo bloco
+      expect(mapUnitIndex(web, mapUnitIndex(pocket, i, web), pocket)).toBe(i);
+    }
   });
 });

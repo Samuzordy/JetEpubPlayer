@@ -10,7 +10,8 @@ export const KOKORO_MAX_PHONEME_TOKENS = 510;
 export const KOKORO_MIN_SPEED = 0.5;
 export const KOKORO_MAX_SPEED = 2;
 
-export type KokoroDevice = 'wasm' | 'webgpu';
+export type { Device as KokoroDevice } from '../neural/protocol';
+import type { Device as KokoroDevice } from '../neural/protocol';
 
 export type KokoroPreset = {
   id: string;

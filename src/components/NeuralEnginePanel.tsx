@@ -1,13 +1,29 @@
-import type { ChangeEvent } from 'react';
-import { KOKORO_PRESETS, KOKORO_PT_VOICES } from '../lib/kokoro/config';
-import type { KokoroState, SegmentMetrics } from '../lib/kokoro/KokoroEngine';
-import type { LoadStage } from '../lib/kokoro/protocol';
+// Painel de um motor neural local (Kokoro ou Pocket TTS): voz, processamento, carregamento sob demanda,
+// erro com fallback e métricas técnicas. O que muda por motor vem em `meta`.
+import type { ChangeEvent, ReactNode } from 'react';
+import type { EngineState, SegmentMetrics } from '../lib/neural/NeuralEngine';
+import type { LoadStage } from '../lib/neural/protocol';
+
+export type NeuralPanelMeta = {
+  /** Nome exibido ("Kokoro", "Pocket TTS"). */
+  name: string;
+  voices: ReadonlyArray<{ id: string; name: string }>;
+  presets: ReadonlyArray<{ id: string; label: string; approxMB: number }>;
+  /** Texto do primeiro uso (o que será baixado). */
+  firstUse: (approxMB: number) => ReactNode;
+  /** Rótulo da etapa de preparação do texto no painel de métricas ("fonemas" ou "tokens"). */
+  inputLabel: string;
+  /** Observação para livros fora do português. */
+  languageNote: (bookLanguage: string) => string;
+};
 
 const STAGE_LABEL: Record<LoadStage, string> = {
   phonemizer: 'Carregando fonemizador (espeak-ng)',
+  tokenizer: 'Carregando tokenizador',
   runtime: 'Carregando ONNX Runtime',
-  model: 'Baixando modelo Kokoro',
+  model: 'Baixando modelo',
   session: 'Inicializando modelo',
+  voice: 'Baixando voz',
 };
 
 const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -23,7 +39,8 @@ function summarize(metrics: SegmentMetrics[]) {
 }
 
 type Props = {
-  state: KokoroState;
+  meta: NeuralPanelMeta;
+  state: EngineState;
   voiceId: string;
   onVoiceChange: (id: string) => void;
   onPresetChange: (id: string) => void;
@@ -36,8 +53,8 @@ type Props = {
   underruns: number;
 };
 
-export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, presetLocked, underruns }: Props) {
-  const preset = KOKORO_PRESETS.find((p) => p.id === state.presetId)!;
+export function NeuralEnginePanel({ meta, state, voiceId, onVoiceChange, onPresetChange, onLoad, onFallback, bookLanguage, presetLocked, underruns }: Props) {
+  const preset = meta.presets.find((p) => p.id === state.presetId) ?? meta.presets[0]!;
   const last = state.metrics.at(-1);
   const summary = summarize(state.metrics);
   const progress = state.progress;
@@ -48,32 +65,33 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
   return (
     <div className="engine-panel">
       <label className="field">
-        Voz Kokoro
+        Voz {meta.name}
         <select value={voiceId} onChange={(e: ChangeEvent<HTMLSelectElement>) => onVoiceChange(e.target.value)}>
-          {KOKORO_PT_VOICES.map((v) => (
-            <option key={v.id} value={v.id}>{v.name} — {v.id}</option>
+          {meta.voices.map((v) => (
+            <option key={v.id} value={v.id}>{v.name}</option>
           ))}
         </select>
       </label>
       <label className="field">
         Processamento
-        <select value={state.presetId} onChange={(e) => onPresetChange(e.target.value)} disabled={presetLocked || state.status === 'loading'}>
-          {KOKORO_PRESETS.map((p) => (
+        <select
+          value={state.presetId}
+          onChange={(e) => onPresetChange(e.target.value)}
+          disabled={presetLocked || state.status === 'loading' || meta.presets.length < 2}
+        >
+          {meta.presets.map((p) => (
             <option key={p.id} value={p.id}>{p.label} — modelo ~{p.approxMB} MB</option>
           ))}
         </select>
       </label>
       {bookLanguage && !bookLanguage.toLowerCase().startsWith('pt') && (
-        <p className="note">As vozes Kokoro desta versão são de português brasileiro; o livro está em “{bookLanguage}”.</p>
+        <p className="note">{meta.languageNote(bookLanguage)}</p>
       )}
 
       {state.status === 'idle' && (
         <>
-          <p className="note">
-            Primeiro uso: baixa o modelo (~{preset.approxMB} MB, do Hugging Face) e o fonemizador (~12 MB). Ficam no cache
-            do navegador. O texto do livro não é enviado a lugar nenhum.
-          </p>
-          <button type="button" onClick={onLoad}>Carregar modelo Kokoro</button>
+          <p className="note">{meta.firstUse(preset.approxMB)}</p>
+          <button type="button" onClick={onLoad}>Carregar modelo {meta.name}</button>
         </>
       )}
 
@@ -88,7 +106,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
 
       {state.status === 'error' && (
         <div className="error" role="alert">
-          <p>Kokoro indisponível: {state.error}</p>
+          <p>{meta.name} indisponível: {state.error}</p>
           <button type="button" onClick={onLoad}>Tentar novamente</button>{' '}
           <button type="button" onClick={onFallback}>Usar voz do navegador</button>
         </div>
@@ -114,7 +132,7 @@ export function KokoroPanel({ state, voiceId, onVoiceChange, onPresetChange, onL
           {last && (
             <p>
               Último trecho: {last.chars} caracteres → {fmt(last.audioSec, 1)} s de áudio (gerado a {fmt(last.speed, 2)}x) · geração{' '}
-              {fmt(last.phonemizeMs + last.inferenceMs)} ms (fonemas {fmt(last.phonemizeMs)} ms) · RTF {fmt(last.rtf, 2)} ·
+              {fmt(last.phonemizeMs + last.inferenceMs)} ms ({meta.inputLabel} {fmt(last.phonemizeMs)} ms) · RTF {fmt(last.rtf, 2)} ·
               latência {fmt(last.latencyMs)} ms{last.prefetched ? ' (pré-gerado)' : ''}
               {last.trimmedMs > 0 && ` · silêncio do modelo removido: ${fmt(last.trimmedMs)} ms`}
               {last.dropped.length > 0 && ` · símbolos descartados: ${last.dropped.join(' ')}`}
