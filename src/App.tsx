@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react';
 import { LibraryView } from './components/LibraryView';
 import { NeuralEnginePanel, type NeuralPanelMeta } from './components/NeuralEnginePanel';
+import { LogoMark, PauseIcon, PlayIcon } from './components/icons';
+import { detectPlatform, platformNotices } from './lib/platform';
 import { PlayerControls, SKIP_SECONDS } from './components/PlayerControls';
 import { ProgressPanel } from './components/ProgressPanel';
 import { useLibrary } from './hooks/useLibrary';
@@ -89,6 +91,7 @@ const PANEL_META: Record<NeuralKind, NeuralPanelMeta> = {
 };
 /** Carga de geração (tempo gerando ÷ tempo tocando) a partir da qual avisamos que pode haver pausas. */
 const LOAD_WARNING = 0.9;
+const PLATFORM = detectPlatform();
 
 const STATUS_LABEL: Record<NarratorSnapshot['status'], string> = {
   idle: 'Nenhum livro carregado',
@@ -513,7 +516,7 @@ export default function App() {
   return (
     <main className="app">
       <header className="top">
-        <h1>EPUB Player</h1>
+        <h1 className="brand"><LogoMark /> <span>JetEpubPlayer</span></h1>
         <nav className="tabs" aria-label="Áreas do app">
           <button
             type="button"
@@ -523,7 +526,13 @@ export default function App() {
             Minha biblioteca
           </button>
           <button type="button" aria-current={view === 'player' ? 'page' : undefined} onClick={() => setView('player')}>
-            Player{playing ? ' ▶' : ''}
+            Player
+            {playing && (
+              <>
+                <span className="live-dot" aria-hidden="true" />
+                <span className="sr-only"> (tocando)</span>
+              </>
+            )}
           </button>
         </nav>
       </header>
@@ -544,7 +553,7 @@ export default function App() {
             <span className="meta">{playing ? 'Tocando' : STATUS_LABEL[snap.status]}:</span> <strong>{book.title}</strong>
           </span>
           <button type="button" onClick={handlePlayPause} disabled={!engineAvailable} aria-label={playing ? 'Pausar' : 'Tocar'}>
-            {playing ? '❚❚' : '▶'}
+            {playing ? <PauseIcon size={22} /> : <PlayIcon size={22} />}
           </button>
         </div>
       )}
@@ -578,7 +587,7 @@ export default function App() {
             {book.coverUrl ? (
               <img className="cover" src={book.coverUrl} alt={`Capa de ${book.title}`} />
             ) : (
-              <div className="cover placeholder" aria-hidden="true">📖</div>
+              <div className="cover placeholder" aria-hidden="true"><span>{book.title}</span></div>
             )}
             <div>
               <h2 id="book-title">{book.title}</h2>
@@ -715,6 +724,12 @@ export default function App() {
             </label>
           </fieldset>
 
+          {platformNotices(PLATFORM, engineKind, neuralState.presetId.startsWith('webgpu') ? 'webgpu' : 'wasm').map((n) => (
+            <p key={n.text} className={n.level === 'warn' ? 'warn' : 'note'} role={n.level === 'warn' ? 'status' : undefined}>
+              {n.text}
+            </p>
+          ))}
+
           {neural ? (
             <NeuralEnginePanel
               key={engineKind}
@@ -778,6 +793,10 @@ export default function App() {
           sistema. O livro não é enviado a nenhum servidor deste app.
         </p>
         <p>No iPhone, a narração pode parar com a tela bloqueada ou o app em segundo plano. Tempos com “≈” são estimados.</p>
+        <p>
+          Vozes: Kokoro-82M (hexgrad, Apache-2.0); Pocket TTS (Kyutai, CC BY 4.0; export ONNX de KevinAHM; vozes de VCTK,
+          Alba MacKenna e doações CC0). <a href="/THIRD_PARTY_LICENSES.md">Licenças e créditos</a>.
+        </p>
       </footer>
     </main>
   );

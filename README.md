@@ -1,0 +1,110 @@
+# JetEpubPlayer
+
+*[Leia em português](README.pt-BR.md)*
+
+A free, open-source web app that reads DRM-free EPUB books aloud with speech synthesis, entirely in your browser. No
+account, no backend, no paid APIs: the book never leaves your device. Brazilian Portuguese is the priority language.
+
+> **Status:** MVP, not yet published. The project license is **pending confirmation** (GPL-3.0-or-later is
+> recommended because the app bundles eSpeak NG, which is GPL-3.0). See [Licensing](#licensing).
+
+## Features
+
+- Import an EPUB from your device. Title, author, cover and chapters (in spine order) are extracted as plain text.
+- Play, pause, stop, ±15 s, previous/next chapter, chapter picker and a seek bar by passage.
+- Speed from 0.75× to 2×, volume, voice and engine selection.
+- Local library: books and reading position are stored in the browser (IndexedDB) and the app resumes where you stopped.
+
+## Speech engines
+
+| Engine | What it is | Download on first use | Notes |
+|---|---|---|---|
+| **Kokoro-82M** (default) | Neural TTS running locally (ONNX Runtime Web, WASM or WebGPU) | ~88 MB (CPU) or ~310 MB (GPU) + ~0.5 MB per voice | Voices `pf_dora`, `pm_alex`, `pm_santa`. Portuguese phonemes from eSpeak NG (bundled). |
+| **Pocket TTS** (experimental) | Kyutai's Portuguese model, ONNX int8, running locally | ~125 MB + ~6 MB per voice | Six voices with permissive licenses. Voices come from English speakers (accent). Not the default. |
+| **Browser voice** (fallback) | Web Speech API | none | Voices from your OS/browser. Some may use the vendor's online services. Resume and ±15 s are approximate (per sentence). |
+
+Models are downloaded from Hugging Face at pinned revisions, checked against their SHA-256 and kept in the browser's
+Cache Storage. Only one neural model is loaded at a time.
+
+## Hardware requirements
+
+The neural engines need a reasonably fast device. Measured on a desktop (Ryzen 7 5700X, Chrome, CPU/WASM, 4 threads):
+Kokoro and Pocket TTS generate audio at about twice real time (load ≈ 50% at 1×, ≈ 93% for Pocket at 2×), using about
+250–600 MB of memory. Slower devices may pause between passages; the app shows a warning and suggests a lower speed or
+the browser voice.
+
+- **Best results:** recent desktop Chrome or Edge, served over HTTPS (or `localhost`) so the app gets multithreading,
+  Cache Storage and WebGPU.
+- **iPhone/Safari: not validated on a real device yet.** Expect slower generation, background playback and locked-screen
+  playback that depend on iOS, and a volume that only the device buttons control. See
+  [docs/MOBILE_TESTING.md](docs/MOBILE_TESTING.md).
+
+## Run locally
+
+Requirements: Node.js 22 and npm.
+
+```sh
+npm ci
+npm run dev          # http://localhost:5173
+npm run dev:https    # HTTPS with a self-signed certificate, to test from a phone on the local network
+```
+
+Other scripts:
+
+```sh
+npm run test             # unit and component tests (Vitest)
+npm run lint             # ESLint
+npm run build            # type-check and production build into dist/
+npm run preview          # serve dist/ with the production security headers
+npm run smoke            # end-to-end smoke test in the installed Chrome (playwright-core)
+npm run bench:narration  # long narration benchmark (downloads the models; see the script header)
+```
+
+`smoke` and `bench:narration` use the installed Google Chrome (`CHROME_PATH` to override) and only synthetic test books.
+
+## Privacy and local storage
+
+- The EPUB is parsed in the browser. Its text is never uploaded, logged or sent to any server of this app. There is no
+  telemetry.
+- Network requests: the app itself, and the model/voice files from `huggingface.co` (pinned revisions, no login, no book
+  data). Browser voices may use online services of the browser or OS vendor, depending on the voice.
+- Books, covers and reading positions are stored in IndexedDB; preferences in localStorage; models in Cache Storage.
+  Generated audio is never stored.
+- Everything stays in **this browser on this device**. Clearing site data removes the library and progress.
+
+## Security
+
+- EPUB files are untrusted: text is extracted with inert parsers, scripts never run, external resources are never
+  loaded, and archives are checked for size and compression ratio (ZIP bombs) before parsing.
+- Production headers (`vercel.json`, generated from `security-headers.json`) set a strict Content Security Policy,
+  cross-origin isolation (COOP/COEP, needed for multithreaded WASM), `nosniff`, `no-referrer` and a restrictive
+  Permissions-Policy.
+
+## Deploying to Vercel
+
+The app is a static site. Vercel settings: framework **Vite**, build command `npm run build`, output directory `dist`,
+no environment variables. `vercel.json` provides the security headers; keep it in sync with `security-headers.json`
+(a test checks this). Check Vercel's current plan terms before deploying.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: small commits, `npm run lint && npm run test && npm run build` must
+pass, never commit EPUB books (only the synthetic fixtures), and keep the book text inside the browser.
+
+## Licensing
+
+- **This project:** license pending confirmation by the owner (GPL-3.0-or-later recommended).
+- **Third-party software and models:** see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), also linked from the app.
+
+## Credits
+
+- [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache-2.0), ONNX export by
+  [onnx-community](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX).
+- Pocket TTS by [Kyutai](https://huggingface.co/kyutai) (CC BY 4.0), ONNX export by
+  [KevinAHM](https://huggingface.co/KevinAHM/pocket-tts-onnx); voices from the VCTK corpus (University of Edinburgh,
+  CC BY 4.0), Alba MacKenna (CC BY 4.0), voice-donations and voice-zero (CC0). This app modifies the ONNX graphs in
+  memory (dynamic KV cache) and normalizes the input text.
+- [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0), Emscripten build by
+  [echogarden](https://github.com/echogarden-project/espeak-ng-emscripten).
+- [ONNX Runtime Web](https://onnxruntime.ai/), [EPUB.js](https://github.com/futurepress/epub.js),
+  [React](https://react.dev/), [idb](https://github.com/jakearchibald/idb).

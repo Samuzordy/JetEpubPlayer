@@ -18,13 +18,33 @@ const VOICES_BASE = `https://huggingface.co/${POCKET_VOICES_REPO}/resolve/${POCK
 export type PocketGraph = 'textConditioner' | 'flowMain' | 'flowStep' | 'decoder';
 
 /** Arquivos do modelo (tamanhos em bytes, para o progresso e a interface). */
-export const POCKET_FILES: Record<PocketGraph | 'tokenizer' | 'bundle', { file: string; bytes: number }> = {
-  bundle: { file: 'bundle.json', bytes: 24_371 },
-  tokenizer: { file: 'tokenizer.model', bytes: 60_995 },
-  textConditioner: { file: 'text_conditioner_int8.onnx', bytes: 16_388_384 },
-  flowMain: { file: 'flow_lm_main_int8.onnx', bytes: 76_341_079 },
-  flowStep: { file: 'flow_lm_flow_int8.onnx', bytes: 9_962_530 },
-  decoder: { file: 'mimi_decoder_int8.onnx', bytes: 22_684_077 },
+/**
+ * Arquivos do modelo (tamanhos em bytes, para o progresso e a interface). `sha256`: OID LFS do Hugging Face na
+ * revisão fixa; `bundle.json` não é LFS: hash calculado do arquivo, cujo SHA-1 git confere com o da revisão.
+ */
+export const POCKET_FILES: Record<PocketGraph | 'tokenizer' | 'bundle', { file: string; bytes: number; sha256: string }> = {
+  bundle: { file: 'bundle.json', bytes: 24_371, sha256: '389ab9d942f044a6a71d04e86ba89b100dee21ed91ca9d099b19ac45b122d242' },
+  tokenizer: { file: 'tokenizer.model', bytes: 60_995, sha256: '3aa51309c55f114771c156aaeb86f6fc325991364aa3c38af74aecf1cbd0fade' },
+  textConditioner: {
+    file: 'text_conditioner_int8.onnx',
+    bytes: 16_388_384,
+    sha256: '0e046165bd63f24f9f1a0256bc2ba5f5ace1c9e26a51546ec218edea73834a3f',
+  },
+  flowMain: {
+    file: 'flow_lm_main_int8.onnx',
+    bytes: 76_341_079,
+    sha256: '119e5ce926cadc273508565143c86a7a9cd86450fa99cad6a37a79ba50f9db02',
+  },
+  flowStep: {
+    file: 'flow_lm_flow_int8.onnx',
+    bytes: 9_962_530,
+    sha256: '53c50fc75f892687920c316513715bfbefbdb3b7642786e287c7971df53edb26',
+  },
+  decoder: {
+    file: 'mimi_decoder_int8.onnx',
+    bytes: 22_684_077,
+    sha256: '691f89f074585c828914cecd5396e30e0e2a14dbfa4890bd1b5806d303daeb4e',
+  },
 };
 
 export const POCKET_MODEL_BYTES = Object.values(POCKET_FILES).reduce((a, f) => a + f.bytes, 0);
@@ -61,6 +81,8 @@ export type PocketVoice = {
   /** Gravação de origem e licença (Kyutai tts-voices). */
   source: string;
   license: 'CC BY 4.0' | 'CC0';
+  /** SHA-256 do estado de voz na revisão fixa (OID LFS do Hugging Face). */
+  sha256: string;
 };
 
 /**
@@ -71,12 +93,12 @@ export type PocketVoice = {
  * de origem gravaram em inglês; o modelo fala português com o timbre deles.
  */
 export const POCKET_VOICES: PocketVoice[] = [
-  { id: 'alba', name: 'Alba (feminina)', source: 'Alba MacKenna, tts-voices/alba-mackenna/casual.wav', license: 'CC BY 4.0' },
-  { id: 'azelma', name: 'Azelma (feminina)', source: 'VCTK p303, tts-voices/vctk', license: 'CC BY 4.0' },
-  { id: 'eponine', name: 'Eponine (feminina)', source: 'VCTK p262, tts-voices/vctk', license: 'CC BY 4.0' },
-  { id: 'javert', name: 'Javert (masculina)', source: 'Doação de voz "Butter", tts-voices/voice-donations', license: 'CC0' },
-  { id: 'george', name: 'George (masculina)', source: 'VCTK p315, tts-voices/vctk', license: 'CC BY 4.0' },
-  { id: 'peter_yearsley', name: 'Peter (masculina)', source: 'Peter Yearsley (LibriVox), tts-voices/voice-zero', license: 'CC0' },
+  { id: 'alba', name: 'Alba (feminina)', source: 'Alba MacKenna, tts-voices/alba-mackenna/casual.wav', license: 'CC BY 4.0', sha256: '855b277ffa0e1f1600acacdb72f4e8609af7db7bbb5236dd904d1472c27541d2' },
+  { id: 'azelma', name: 'Azelma (feminina)', source: 'VCTK p303, tts-voices/vctk', license: 'CC BY 4.0', sha256: '9abb3ad69fbea053e44faa7c93d62d660b3552157ee02bcefc9157101ef269c2' },
+  { id: 'eponine', name: 'Eponine (feminina)', source: 'VCTK p262, tts-voices/vctk', license: 'CC BY 4.0', sha256: '268bf106463dc70867a965a724af55c7d25c926d5408a6d962cb601c7bdac957' },
+  { id: 'javert', name: 'Javert (masculina)', source: 'Doação de voz "Butter", tts-voices/voice-donations', license: 'CC0', sha256: 'd4f340f52817471a7460530eddb77e8a6b4c06fea5bf285fb80dae46f1e73254' },
+  { id: 'george', name: 'George (masculina)', source: 'VCTK p315, tts-voices/vctk', license: 'CC BY 4.0', sha256: 'f727f2820a343dc8cb0f867478e8feae9ecc8da41d6a84e6e051f1c192d20bb4' },
+  { id: 'peter_yearsley', name: 'Peter (masculina)', source: 'Peter Yearsley (LibriVox), tts-voices/voice-zero', license: 'CC0', sha256: 'fad9560971b95008f09a58b9faf689c6e35dc6e1594d8a049c9ce9d65392a6cf' },
 ];
 
 export const POCKET_DEFAULT_VOICE = 'alba';

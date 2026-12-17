@@ -116,7 +116,7 @@ export function LibraryView({ library, sort, onSort, onOpen, onRemove, currentBo
                   {cover ? (
                     <img className="thumb" src={cover} alt="" />
                   ) : (
-                    <div className="thumb placeholder" aria-hidden="true">📖</div>
+                    <div className="thumb placeholder" aria-hidden="true">{book.title.trim().charAt(0).toUpperCase() || "?"}</div>
                   )}
                   <div className="book-info">
                     <strong className="book-title">{book.title}</strong>

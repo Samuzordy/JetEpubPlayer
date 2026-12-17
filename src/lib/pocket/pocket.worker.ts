@@ -19,6 +19,7 @@ import {
   POCKET_TEMPERATURE,
   pocketFileUrl,
   pocketVoiceUrl,
+  POCKET_VOICES,
   type PocketGraph,
 } from './config';
 import { makeAxesSymbolic, type SymbolicAxis } from './onnxPatch';
@@ -82,7 +83,9 @@ async function handleLoad(id: number, presetId: string) {
 
   await stage('tokenizer', async () => {
     const [bundle, tok] = await Promise.all(
-      (['bundle', 'tokenizer'] as const).map((k) => fetchCached(CACHE_NAME, pocketFileUrl(POCKET_FILES[k].file), () => {})),
+      (['bundle', 'tokenizer'] as const).map((k) =>
+        fetchCached(CACHE_NAME, pocketFileUrl(POCKET_FILES[k].file), () => {}, POCKET_FILES[k].sha256),
+      ),
     );
     fromCache &&= bundle!.fromCache && tok!.fromCache;
     modelBytes += bundle!.data.byteLength + tok!.data.byteLength;
@@ -96,10 +99,15 @@ async function handleLoad(id: number, presetId: string) {
   const buffers = await stage('model', () =>
     Promise.all(
       graphs.map(async (g) => {
-        const r = await fetchCached(CACHE_NAME, pocketFileUrl(POCKET_FILES[g].file), (l) => {
-          loaded[g] = l;
-          post({ type: 'progress', id, stage: 'model', loaded: Object.values(loaded).reduce((a, b) => a + b, 0), total });
-        });
+        const r = await fetchCached(
+          CACHE_NAME,
+          pocketFileUrl(POCKET_FILES[g].file),
+          (l) => {
+            loaded[g] = l;
+            post({ type: 'progress', id, stage: 'model', loaded: Object.values(loaded).reduce((a, b) => a + b, 0), total });
+          },
+          POCKET_FILES[g].sha256,
+        );
         fromCache &&= r.fromCache;
         modelBytes += r.data.byteLength;
         return r.data;
@@ -160,7 +168,9 @@ async function getVoice(name: string) {
   if (currentVoice?.name === name) return currentVoice;
   if (!meta) throw new Error('Modelo Pocket TTS não carregado.');
   currentVoice = null;
-  const { data } = await fetchCached(CACHE_NAME, pocketVoiceUrl(name), () => {});
+  const voice = POCKET_VOICES.find((v) => v.id === name);
+  if (!voice) throw new Error(`Voz desconhecida: ${name}`);
+  const { data } = await fetchCached(CACHE_NAME, pocketVoiceUrl(name), () => {}, voice.sha256);
   const tensors = parseSafetensors(data);
   currentVoice = { name, tensors, frames: voiceFrames(meta.flow_lm_state_manifest, tensors) };
   return currentVoice;

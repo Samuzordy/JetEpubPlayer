@@ -4,6 +4,171 @@ Registro contínuo de decisões, alterações, comandos, testes e limitações. 
 
 ---
 
+## Etapa 4 — Segurança, estabilização e acabamento (2026-12-17)
+
+**Status:** implementada. Testes automatizados e verificações em navegador real automatizado (Chrome desktop headless,
+este PC: Ryzen 7 5700X, Windows 11, viewport 390×844) executados. **Pendente:** aprovação do responsável e validação em
+iPhone real (nenhum teste mobile real foi feito). **Nada foi publicado**; nenhum repositório remoto foi criado.
+Base: commit `987d8bc` (Etapa 3 aprovada). Sem novas funcionalidades nem motores. Os 222 testes anteriores foram
+preservados sem alteração.
+
+### Segurança
+1. **`@xmldom/xmldom`** (via epubjs 0.3.93, que fixa `^0.7.5`):
+   - `npm audit` antes: 2 achados. xmldom ≤ 0.8.14 (alta, 15 avisos GHSA: parsing malformado, poluição de protótipo,
+     injeção na serialização) e epubjs (moderada, só por depender do xmldom).
+   - O "fix" sugerido pelo audit era rebaixar o epubjs para 0.4.2 (versão antiga e diferente). **Não usado.**
+   - Solução: `overrides: { "@xmldom/xmldom": "^0.8.15" }` (mesma API, corrigida). `npm audit` depois: **0
+     vulnerabilidades**.
+   - Exposição real era nula no navegador: o epubjs só usa o xmldom quando `DOMParser`/`XMLSerializer` não existem.
+2. **ZIP bombs e EPUB malformado** (`validate.ts`, `parseEpub.ts`):
+   - Antes, cada entrada era descompactada inteira e só depois o JSZip conferia o tamanho declarado. Um ZIP forjado
+     (20 MB de zeros declarando 1 KB) passava pelos limites.
+   - Agora a descompactação é em streaming e para no tamanho declarado.
+   - Novo limite: 30 milhões de caracteres de texto.
+   - OPF/container inválidos são rejeitados antes do EPUB.js. Antes, um OPF quebrado **travava a abertura para
+     sempre**; agora há também um tempo limite de 30 s.
+   - XHTML malformado (ex.: `&nbsp;` sem DTD) é relido pelo parser HTML. Antes, a mensagem do parser ("undefined
+     entity") **era narrada**.
+3. **Scripts/XSS:** o texto já era extraído com `DOMParser` inerte. Confirmado por teste: `<script>`, handlers,
+   iframes `javascript:`, `<object>`, SVG com script, formulários e recursos externos não executam, não fazem requisição
+   e não são narrados. Metadados com HTML viram texto. A capa só é aceita se os bytes forem JPEG/PNG/GIF/WebP.
+4. **Vazamento de URLs blob do EPUB.js:**
+   - Sem `replacements: 'none'`, o EPUB.js descompactava todos os recursos em URLs blob e reescrevia o CSS.
+   - O `archive.destroy()` dele revoga as chaves em vez das URLs, então elas vazavam a cada livro aberto.
+   - Corrigido com `replacements` desativado; teste garante zero `createObjectURL` no parse.
+5. **Cabeçalhos** (`security-headers.json` → `vercel.json` e `vite preview`, conferidos por teste):
+   - Isolamento: COOP/COEP mantidos; CORP same-origin adicionado.
+   - CSP: `script-src 'self' 'wasm-unsafe-eval'`, sem `unsafe-inline`/`unsafe-eval`. `connect-src` só `'self'` e o
+     Hugging Face. `base-uri 'self'`, porque o EPUB.js insere `<base>` same-origin; `'none'` gerou violações no smoke.
+   - Outros: `nosniff`, `no-referrer` e Permissions-Policy restritiva.
+   - Verificado com os três motores tocando: 0 violações.
+6. **Integridade dos modelos:**
+   - SHA-256 fixo para os 2 modelos e as 3 vozes do Kokoro, e para os 6 arquivos e as 6 vozes do Pocket. Os valores
+     são os OID LFS do Hugging Face; o `bundle.json`, sem LFS, foi calculado e conferido pelo SHA-1 do git.
+   - `fetchCached` confere ao baixar e ao ler do cache. Uma entrada adulterada é apagada e baixada de novo.
+   - Origem: só `huggingface.co` em revisões fixas (já era).
+7. **Repositório e histórico:**
+   - Varredura de todos os commits: sem chaves ou tokens (padrões AWS, GitHub, HF, OpenAI, Slack, chave privada,
+     `password=`, `api_key=`). Binários versionados: só as 2 fixtures sintéticas e o `tokenizer.model` de teste
+     (Pocket, CC BY 4.0). Nenhum livro real; `*.epub` segue ignorado.
+   - Dados pessoais: o `PROGRESS.md` tinha o caminho da pasta pessoal e o IP da rede local; trocados por
+     `C:/Users/<usuário>` e `192.168.x.y`. **Commits antigos ainda contêm esses dois dados.** Limpar exigiria reescrever
+     o histórico (destrutivo, não feito). O e-mail do autor aparece nos metadados dos commits (padrão do Git).
+
+### Licenciamento (`THIRD_PARTY_LICENSES.md`, copiado para o build com o `COPYING` do espeak-ng; link no rodapé)
+- **Dependências de produção:** 54 pacotes no lockfile, todos MIT, ISC, BSD-2/3, Apache-2.0, Zlib ou MIT-OR-GPL. A
+  exceção é o `@echogarden/espeak-ng-emscripten` (GPL-3.0). As dependências de desenvolvimento não são distribuídas;
+  entre elas há lightningcss (MPL-2.0) e caniuse-lite (CC BY 4.0).
+- **Kokoro:** Apache-2.0 (hexgrad e onnx-community), sem restrições adicionais.
+- **Pocket TTS:** pesos CC BY 4.0 (Kyutai); export ONNX CC BY 4.0 e código Apache-2.0 (KevinAHM). Os dois repositórios
+  usados não exigem login. Vozes: VCTK p303/p262/p315 e alba-mackenna (CC BY 4.0); voice-donations e voice-zero (CC0).
+  - O card da Kyutai traz um aviso de "uso proibido": sem imitação ou clonagem de voz sem consentimento, sem
+    desinformação, sem apresentar áudio gerado como gravação real, sem conteúdo ilícito.
+  - O aviso aparece como termo de acesso do repositório com login (`kyutai/pocket-tts`), que não é usado.
+  - Não está resolvido se o aviso vale para as cópias CC BY 4.0 sem login (questão jurídica em aberto).
+  - O app cumpre o aviso de qualquer forma: sem clonagem, só vozes com licença documentada, narração rotulada como
+    sintetizada.
+  - Os pesos não vão no repositório nem no build: o navegador do usuário os baixa.
+  - Atribuição e indicação das alterações estão no `THIRD_PARTY_LICENSES.md`, nos README e no rodapé.
+- **Compatibilidade:** a FSF lista MIT, ISC, BSD, Zlib, Apache-2.0 e CC BY 4.0 como compatíveis com a GPLv3 (fonte
+  citada no arquivo). Isso não é parecer jurídico.
+- **Impedimento: código-fonte correspondente do espeak-ng (GPL-3.0 §6).**
+  - O pacote 0.3.5 não registra o commit de origem. O README manda compilar do branch `fork` (móvel) de
+    `echogarden-project/espeak-ng`.
+  - O commit provável é `ae87fc2ecc830593dc0cd62a6242cdf73c68b357` (último antes da publicação, 2025-08-19), **não
+    confirmado**.
+  - Antes de publicar: confirmar com o mantenedor, ou recompilar de um commit fixo e arquivar o fonte.
+- Licença do projeto: GPL-3.0-or-later continua **recomendada e pendente de confirmação**. Nenhum arquivo `LICENSE` foi
+  criado.
+
+### Estabilidade (navegador real automatizado, build de produção com CSP)
+- `npm run smoke` (`scripts/smoke.mjs`): **19/19 OK**.
+  - CSP, COOP/COEP e `crossOriginIsolated` presentes.
+  - Recarregar mantém o trecho e as preferências.
+  - 90 trocas de motor mantêm a frase, sem criar URLs blob.
+  - EPUB corrompido: erro claro. EPUB hostil: nenhum script executado, nenhuma requisição externa.
+  - Livro de 5,8 milhões de caracteres: importado em 1,0 s (heap 38 MB) e reaberto da biblioteca em 1,1 s, com
+    verificação do SHA-256.
+  - EPUB de 60 MB incompressível: importado em 1,0 s (validação em streaming, SHA-256 e gravação).
+  - URLs blob: 46 criadas, 42 revogadas, 4 vivas com 3 livros.
+  - Remoção com confirmação. 0 violações de CSP, 0 erros no console.
+- `npm run bench:narration` (`scripts/bench-narration.mjs`), perfil limpo (inclui download e verificação SHA-256):
+
+  | Execução | 1º áudio | Trechos | Junção mediana / máx. | Faltas de áudio | Memória (página+workers) |
+  |---|---|---|---|---|---|
+  | Kokoro 1x, 10 min, navegando na biblioteca a cada 30 s | 19,9 s | 62 | 22 / 41 ms | **0** | 476 → 557–559 MB, estável |
+  | Kokoro 2x, 2 min | 15,1 s | 20+ | 25 / 38 ms | **0** | 347 MB |
+  | Pocket 1x, 3 min, com biblioteca | 14,6 s | 37+ | 31 / 47 ms | **0** | 347 → 279 MB |
+
+  - Os três com 0 violações de CSP, 0 erros no console e 3 URLs blob vivas o tempo todo.
+  - "+" = contagem da versão inicial do script, que só pareava eventos vizinhos; é um mínimo.
+  - **Trocas entre os três motores** (6 trocas, com Play após cada uma): 6/6 narrando, sem erro. Memória ao trocar,
+    antes do Play: **7 MB**, pois o modelo anterior é descarregado. Tocando: Pocket 124–364 MB, voz do navegador
+    240 MB, Kokoro 473 MB. Nunca há dois modelos neurais na memória.
+  - Junção medida pelos eventos do `<audio>` (`ended` → `playing`). O silêncio dentro dos áudios não entra; ele foi
+    medido na Etapa 2.1.
+  - Correção do script durante a etapa: o Chrome dispara `waiting` entre `ended` e `playing`. A primeira versão só
+    pareava eventos vizinhos e contou 1 trecho em 10 min (erro de medição, não da narração).
+- Revisão de memória: os workers são encerrados no `reset` e só um modelo neural fica carregado (medido: trocar de
+  motor libera a memória do modelo). As URLs de capa são revogadas, o vazamento do EPUB.js foi corrigido e os
+  listeners são removidos no `stop`. A biblioteca não afetou a fluidez: 0 faltas de áudio navegando nela a cada 30 s.
+
+### Mobile
+- `src/lib/platform.ts` detecta HTTPS, isolamento de origem, Cache Storage, WebGPU, WASM/Workers, Web Speech, iOS e
+  memória informada. O painel de voz mostra avisos claros por motor: sem HTTPS, sem threads, sem cache (navegação
+  privada), WebGPU indisponível, ≤ 2 GB de RAM e iPhone (Kokoro e Pocket "não testados em iPhone real"; Web Speech
+  para com a tela bloqueada). A voz do navegador continua como alternativa.
+- Ícones SVG no lugar de glifos Unicode (⏮ ⏭ viram emoji colorido no iOS).
+- Roteiro de validação em aparelho real: `docs/MOBILE_TESTING.md`. **Nenhuma compatibilidade mobile é declarada.**
+
+### Visual
+- Paleta neutra (papel `#f6f4f0`, tinta `#22313f`, detalhe âmbar), serifa do sistema em títulos e no trecho atual.
+- Capa maior com sombra; sem capa, um placeholder tipográfico.
+- Botão de play de 72 px; ícones SVG próprios; abas em controle segmentado.
+- Modo escuro automático (`prefers-color-scheme`).
+- Favicon SVG (livro aberto com ondas de som), `theme-color`, título "JetEpubPlayer".
+- Sem fontes externas, bibliotecas ou animações novas. Fluxos, rótulos acessíveis e área de toque mantidos.
+
+### Open source
+- `README.md` (inglês) e `README.pt-BR.md`: instalação, motores, hardware, limitações, privacidade, segurança, Vercel,
+  contribuição e créditos.
+- `CONTRIBUTING.md`; `.github/workflows/ci.yml` (Node 22: `npm ci`, audit de produção, lint, test, build; **não
+  executado**, pois não há remoto).
+- `.gitignore` já cobria `.local/`, `*.epub`, `.env*`, `dist`.
+
+### Arquivos
+- **Novos:** `security-headers.json`, `THIRD_PARTY_LICENSES.md`, `README.md`, `README.pt-BR.md`, `CONTRIBUTING.md`,
+  `docs/MOBILE_TESTING.md`, `.github/workflows/ci.yml`, `public/favicon.svg`, `src/components/icons.tsx`,
+  `src/lib/platform.ts`, `scripts/smoke.mjs`, `scripts/bench-narration.mjs`, `scripts/lib/{browser,synthetic}.mjs`.
+- **Testes novos:** `src/lib/epub/security.test.ts` (11), `src/lib/neural/fetchCached.test.ts` (6),
+  `src/test/securityHeaders.test.ts` (4), `src/lib/platform.test.ts` (9).
+- **Alterados:** `package.json`/lock (override, `playwright-core` dev, scripts), `validate.ts`, `parseEpub.ts`,
+  `fetchCached.ts`, configs e workers do Kokoro/Pocket (hashes), `vite.config.ts` (preview com cabeçalhos, cópia das
+  licenças), `vercel.json`, `tsconfig.node.json`, `App.tsx`, `PlayerControls.tsx`, `LibraryView.tsx`, `styles.css`,
+  `index.html`, `CLAUDE.md`.
+
+### Comandos e resultados
+- `npm audit` → 0 vulnerabilidades.
+- `npm run test` → 27 arquivos, **252 testes**, todos passando (222 anteriores + 30 novos).
+- `npm run lint` → limpo. `npm run build` → ok (aviso do espeak-ng já existente).
+- `npm run smoke` e `npm run bench:narration`: resultados acima.
+
+### Limitações e impedimentos para publicar
+1. Licença do projeto não confirmada.
+2. Código-fonte correspondente do espeak-ng não confirmado (GPL §6).
+3. iPhone/Safari não testado em aparelho real.
+4. Aviso de "uso proibido" da Kyutai: aplicabilidade às cópias CC BY 4.0 sem login não resolvida (o app já cumpre).
+5. O histórico local contém o caminho da pasta pessoal e o IP da rede local em versões antigas do `PROGRESS.md`.
+   Reescrever o histórico só com autorização.
+6. CI não executado (sem remoto). As capas continuam guardadas no tamanho original.
+
+### Como validar
+`npm ci && npm run test && npm run lint && npm run build && npm run smoke`. Depois, `npm run preview` (cabeçalhos de
+produção) no Chrome/Edge: importar, ouvir com os três motores, conferir o visual claro e escuro e o link "Licenças e
+créditos". No iPhone, seguir `docs/MOBILE_TESTING.md`.
+
+---
+
 ## Etapa 3 — Biblioteca pessoal e persistência (2026-12-17)
 
 **Status:** implementada. Testes automatizados e verificação em navegador real automatizado (Chrome desktop headless,

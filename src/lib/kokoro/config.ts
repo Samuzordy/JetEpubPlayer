@@ -21,11 +21,27 @@ export type KokoroPreset = {
   file: string;
   /** Tamanho aproximado do download do modelo, em MB (para a interface). */
   approxMB: number;
+  /** SHA-256 do arquivo na revisão fixa (OID LFS do Hugging Face): verificado após o download. */
+  sha256: string;
 };
 
 export const KOKORO_PRESETS: KokoroPreset[] = [
-  { id: 'wasm-q8', label: 'CPU (WASM) · q8', device: 'wasm', file: 'model_quantized.onnx', approxMB: 92 },
-  { id: 'webgpu-fp32', label: 'GPU (WebGPU) · fp32', device: 'webgpu', file: 'model.onnx', approxMB: 326 },
+  {
+    id: 'wasm-q8',
+    label: 'CPU (WASM) · q8',
+    device: 'wasm',
+    file: 'model_quantized.onnx',
+    approxMB: 92,
+    sha256: 'fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478',
+  },
+  {
+    id: 'webgpu-fp32',
+    label: 'GPU (WebGPU) · fp32',
+    device: 'webgpu',
+    file: 'model.onnx',
+    approxMB: 326,
+    sha256: '8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb',
+  },
 ];
 
 export const DEFAULT_PRESET_ID = 'wasm-q8';
@@ -38,6 +54,13 @@ export const KOKORO_PT_VOICES = [
 ] as const;
 
 export type KokoroVoiceId = (typeof KOKORO_PT_VOICES)[number]['id'];
+
+/** SHA-256 dos vetores de voz na revisão fixa (OID LFS do Hugging Face). */
+export const KOKORO_VOICE_SHA256: Record<KokoroVoiceId, string> = {
+  pf_dora: '3da7b5b2d91847ebf5646f57631af6ececae3c29a89cd300f06edf9aa6cfe9ee',
+  pm_alex: '0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a',
+  pm_santa: '8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede',
+};
 
 /** Idioma do espeak-ng usado para fonemizar (o mesmo do pipeline oficial do Kokoro, lang_code 'p'). */
 export const ESPEAK_LANGUAGE = 'pt-br';

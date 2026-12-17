@@ -1,3 +1,4 @@
+import { BackIcon, ForwardIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, StopIcon } from './icons';
 type Props = {
   playing: boolean;
   canPlay: boolean;
@@ -20,10 +21,10 @@ export function PlayerControls(p: Props) {
   return (
     <div className="transport" role="group" aria-label="Controles de reprodução">
       <button type="button" className="icon" onClick={p.onPrevChapter} disabled={!p.hasPrevChapter} aria-label="Capítulo anterior" title="Capítulo anterior">
-        ⏮
+        <PrevIcon />
       </button>
       <button type="button" className="icon" onClick={() => p.onSkip(-SKIP_SECONDS)} aria-label={`Voltar ${SKIP_SECONDS} segundos${approx}`} title={`Voltar ${SKIP_SECONDS} s${approx}`} aria-keyshortcuts="ArrowLeft">
-        <span aria-hidden="true">↺</span><small aria-hidden="true">{SKIP_SECONDS}</small>
+        <BackIcon /><small aria-hidden="true">{SKIP_SECONDS}</small>
       </button>
       <button
         type="button"
@@ -34,16 +35,16 @@ export function PlayerControls(p: Props) {
         title={p.playing ? 'Pausar' : 'Reproduzir'}
         aria-keyshortcuts="Space"
       >
-        {p.playing ? '❚❚' : '▶'}
+        {p.playing ? <PauseIcon /> : <PlayIcon />}
       </button>
       <button type="button" className="icon" onClick={() => p.onSkip(SKIP_SECONDS)} aria-label={`Avançar ${SKIP_SECONDS} segundos${approx}`} title={`Avançar ${SKIP_SECONDS} s${approx}`} aria-keyshortcuts="ArrowRight">
-        <span aria-hidden="true">↻</span><small aria-hidden="true">{SKIP_SECONDS}</small>
+        <ForwardIcon /><small aria-hidden="true">{SKIP_SECONDS}</small>
       </button>
       <button type="button" className="icon" onClick={p.onNextChapter} disabled={!p.hasNextChapter} aria-label="Próximo capítulo" title="Próximo capítulo">
-        ⏭
+        <NextIcon />
       </button>
       <button type="button" className="icon stop" onClick={p.onStop} disabled={!p.canStop} aria-label="Parar" title="Parar">
-        ■
+        <StopIcon />
       </button>
     </div>
   );

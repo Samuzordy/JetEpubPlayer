@@ -3,7 +3,15 @@
 // O texto do livro nunca sai do navegador; só o modelo e as vozes são baixados (Hugging Face, revisão fixa).
 import espeakDataUrl from '@echogarden/espeak-ng-emscripten/espeak-ng.data?url';
 import type * as Ort from 'onnxruntime-web';
-import { KOKORO_SAMPLE_RATE, modelUrl, presetById, voiceUrl, type KokoroPreset } from './config';
+import {
+  KOKORO_SAMPLE_RATE,
+  KOKORO_VOICE_SHA256,
+  modelUrl,
+  presetById,
+  voiceUrl,
+  type KokoroPreset,
+  type KokoroVoiceId,
+} from './config';
 import { loadEspeak } from './espeak';
 import { phonemizeWith, type EspeakIpa } from './phonemize';
 import type { FromWorker, LoadInfo, LoadStage, ToWorker } from './protocol';
@@ -15,8 +23,8 @@ import { fetchCached as fetchCachedIn } from '../neural/fetchCached';
 declare const self: DedicatedWorkerGlobalScope;
 
 const CACHE_NAME = 'kokoro-assets-v1';
-const fetchCached = (url: string, onProgress: (loaded: number, total: number) => void) =>
-  fetchCachedIn(CACHE_NAME, url, onProgress);
+const fetchCached = (url: string, onProgress: (loaded: number, total: number) => void, sha256?: string) =>
+  fetchCachedIn(CACHE_NAME, url, onProgress, sha256);
 
 let ort: typeof Ort | null = null;
 let session: Ort.InferenceSession | null = null;
@@ -61,7 +69,11 @@ async function handleLoad(id: number, presetId: string) {
   ort.env.logLevel = 'error';
 
   const model = await stage('model', () =>
-    fetchCached(modelUrl(preset), (loaded, total) => post({ type: 'progress', id, stage: 'model', loaded, total })),
+    fetchCached(
+      modelUrl(preset),
+      (loaded, total) => post({ type: 'progress', id, stage: 'model', loaded, total }),
+      preset.sha256,
+    ),
   );
   const runtime = ort;
   session = await stage('session', () =>
@@ -88,7 +100,9 @@ async function handleLoad(id: number, presetId: string) {
 async function getVoice(name: string): Promise<Float32Array> {
   const cached = voices.get(name);
   if (cached) return cached;
-  const { data } = await fetchCached(voiceUrl(name), () => {});
+  const sha256 = KOKORO_VOICE_SHA256[name as KokoroVoiceId];
+  if (!sha256) throw new Error(`Voz desconhecida: ${name}`);
+  const { data } = await fetchCached(voiceUrl(name), () => {}, sha256);
   const voice = new Float32Array(data);
   voices.set(name, voice);
   return voice;
